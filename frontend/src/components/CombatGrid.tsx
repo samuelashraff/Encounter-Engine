@@ -21,26 +21,26 @@ interface CombatGridProps {
 }
 
 function MonsterImage({ id, src, x, y, draggable, onDragEnd }: { id: string; src: string; x: number; y: number; draggable?: boolean; onDragEnd?: (id: string, nx: number, ny: number) => void }) {
-  const [image] = useImage(src);
+    const [image] = useImage(src);
 
-  return (
-    <Image
-      image={image}
-      x={x}
-      y={y}
-      width={64}
-      height={64}
-      draggable={draggable}
-      onDragEnd={(e) => {
-        if (!onDragEnd) return;
-        const node = e.target;
-        const pos = node.position(); // { x, y } in stage pixels
-        // we will convert to normalized coords in parent because stageRef is here;
-        // but we can call onDragEnd with pixel coords and let parent normalize.
-        onDragEnd(id, pos.x, pos.y);
-      }}
-    />
-  );
+    return (
+        <Image
+            image={image}
+            x={x}
+            y={y}
+            width={64}
+            height={64}
+            draggable={draggable}
+            onDragEnd={(e) => {
+                if (!onDragEnd) return;
+                const node = e.target;
+                const pos = node.position(); // { x, y } in stage pixels
+                // we will convert to normalized coords in parent because stageRef is here;
+                // but we can call onDragEnd with pixel coords and let parent normalize.
+                onDragEnd(id, pos.x, pos.y);
+            }}
+        />
+    );
 }
 
 export default function CombatGrid({ canvasMonsters = [], onPlaceMonster, onMoveMonster, onDeleteMonster, trashBounds }: CombatGridProps) {
@@ -113,23 +113,23 @@ export default function CombatGrid({ canvasMonsters = [], onPlaceMonster, onMove
 
     return (
         <div className="combatgrid-root">
-        <Stage ref={stageRef} width={window.innerWidth} height={window.innerHeight}>
-            <Layer>
-            {canvasMonsters.map((cm) => (
-                <MonsterImage
-                key={cm.id}
-                id={cm.id}
-                src={`${DND_API_URL}${cm.monster.image}`}
-                x={cm.x * window.innerWidth}
-                y={cm.y * window.innerHeight}
-                draggable
-                onDragEnd={(id, px, py) => {
-                    handleDragEnd(id, px, py);
-                }}
-                />
-            ))}
-            </Layer>
-        </Stage>
+            <Stage ref={stageRef} width={window.innerWidth} height={window.innerHeight}>
+                <Layer>
+                    {canvasMonsters.map((cm) => (
+                        <MonsterImage
+                            key={cm.id}
+                            id={cm.id}
+                            src={`${DND_API_URL}${cm.monster.image}`}
+                            x={cm.x * window.innerWidth}
+                            y={cm.y * window.innerHeight}
+                            draggable
+                            onDragEnd={(id, px, py) => {
+                                handleDragEnd(id, px, py);
+                            }}
+                        />
+                    ))}
+                </Layer>
+            </Stage>
         </div>
     );
 }
