@@ -3,7 +3,7 @@ import '../styles/CombatGrid.css';
 import type { Monster as MonsterType } from '../types/monster';
 import { Stage, Layer, Image } from 'react-konva';
 import useImage from 'use-image';
-import { DND_API_URL } from '../constants';
+import { DND_API_URL } from '../config';
 
 interface CanvasMonster {
     id: string;

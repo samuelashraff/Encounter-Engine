@@ -1,7 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
-
-const SOCKET_URL = 'http://localhost:8000';
+import { BACKEND_URL } from '../config';
 
 type SocketContextType = {
   socket: Socket | null;
@@ -15,7 +14,7 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const [socket, setSocket] = useState<Socket | null>(null);
 
     useEffect(() => {
-        const socketIo = io(SOCKET_URL);
+        const socketIo = io(BACKEND_URL);
         setSocket(socketIo);
 
         return () => {

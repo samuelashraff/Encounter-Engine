@@ -1,24 +1,20 @@
 import socketio
 from fastapi import FastAPI
-import uvicorn
 from fastapi.middleware.cors import CORSMiddleware
 import httpx
 from redis import asyncio as aioredis
 from handlers import register_handlers
-from os import getenv
-from dotenv import load_dotenv
+import config
 
-sio = socketio.AsyncServer(async_mode='asgi', cors_allowed_origins='*')
+sio = socketio.AsyncServer(async_mode='asgi', cors_allowed_origins=config.ALLOWED_ORIGINS)
 app = FastAPI()
 socket_app = socketio.ASGIApp(sio, other_asgi_app=app)
 redis = None
 
-load_dotenv()
-
 @app.on_event("startup")
 async def startup_event():
     global redis
-    redis = await aioredis.from_url(getenv("REDIS_URL", "redis://redis:6379"), decode_responses=True)
+    redis = await aioredis.from_url(config.REDIS_URL, decode_responses=True)
     register_handlers(sio, redis)
 
 @app.on_event("shutdown")
@@ -29,9 +25,8 @@ async def shutdown_event():
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
+    allow_origins=config.ALLOWED_ORIGINS,
+    allow_methods=["GET"],
     allow_headers=["*"],
 )
 

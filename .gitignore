@@ -1,12 +1,16 @@
 # Backend Python
 /backend/venv
+__pycache__/
+.pytest_cache/
 
 # Frontend
 /frontend/node_modules
-/frontend/package-lock.json
+/frontend/dist
 
 # VS Code
 .vscode
 
-# .env files
-/backend/.env
+# .env files (the .env.example templates are committed)
+.env
+.env.*
+!.env.example

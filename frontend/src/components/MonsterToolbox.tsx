@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BACKEND_URL, DND_API_URL } from '../constants';
+import { BACKEND_URL, DND_API_URL } from '../config';
 import type { Monster as MonsterType } from '../types/monster';
 import monsterIcon from '../assets/images/MonsterToolboxIcon.png';
 

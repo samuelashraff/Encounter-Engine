@@ -1,3 +1,4 @@
+# Settings below can be overridden from a .env file next to this file (see .env.example).
 services:
   redis:
     image: redis:7
@@ -16,6 +17,8 @@ services:
     command: uvicorn main:socket_app --host 0.0.0.0 --port 8000 --reload
     environment:
       - PYTHONUNBUFFERED=1  # logs appear in real-time in Docker logs
+      - REDIS_URL=redis://redis:6379
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:5173}
 
   frontend:
     depends_on:
@@ -31,3 +34,4 @@ services:
       - "5173:5173"
     environment:
       - NODE_ENV=development
+      - VITE_BACKEND_URL=${VITE_BACKEND_URL:-}

@@ -1,7 +1,6 @@
-fastapi
-uvicorn
-python-socketio[asyncio_client]
-python-socketio[asyncio_server]
-httpx
-redis
-python-dotenv
+fastapi==0.165.0
+uvicorn[standard]==0.55.0
+python-socketio==5.18.1
+httpx==0.29.0
+redis==8.2.0
+python-dotenv==1.2.4
