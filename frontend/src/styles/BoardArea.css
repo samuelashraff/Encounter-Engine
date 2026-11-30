@@ -155,21 +155,31 @@
   margin-bottom: 0.5rem;
 }
 
-.monster-toolbox-loading {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  height: 100%;
-  font-size: 1rem;
-  font-weight: bold;
-  color: #333;
+.monster-toolbox-search {
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 0.5rem;
+  padding: 0.45rem 0.6rem;
+  border-radius: 6px;
+  border: 1px solid #bb1e1e;
+  background: rgba(255,255,255,0.06);
+  color: #fff;
+  font-size: 0.95rem;
+}
+.monster-toolbox-search:focus { outline: 2px solid #bb1e1e; outline-offset: 0; }
+
+.monster-toolbox-status {
+  padding: 1.5rem 0.5rem;
+  font-size: 0.95rem;
+  color: #cfd8dc;
   text-align: center;
 }
 
 .monster-toolbox-list {
   overflow-y: auto;
   display: flex;
-  height: 100%;
+  flex: 1;
+  min-height: 0;
   flex-direction: column;
   gap: 0.4rem;
   padding-right: 0.25rem;
@@ -184,8 +194,10 @@
   border: none;
   color: #fff;
   text-align: left;
-  cursor: pointer;
+  cursor: grab;
+  flex-shrink: 0;
 }
+.monster-toolbox-item:active { cursor: grabbing; }
 .monster-toolbox-item:hover { background: rgba(255,255,255,0.03); }
 .monster-toolbox-avatar {
   width: 36px;
@@ -205,7 +217,23 @@
 }
 
 
+.monster-toolbox-avatar-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  background: #3a1414;
+  border-color: #bb1e1e;
+  font-weight: 800;
+  font-size: 0.85rem;
+}
+.monster-toolbox-text { display: flex; flex-direction: column; min-width: 0; }
 .monster-toolbox-name { font-weight: 700; }
+.monster-toolbox-meta {
+  font-size: 0.75rem;
+  color: #b0b8bc;
+  text-transform: capitalize;
+}
 
 @media (max-width: 720px) {
   .monster-toolbox-popup { width: 260px; height: 360px; left: 52px; }

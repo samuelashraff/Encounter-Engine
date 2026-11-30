@@ -2,9 +2,11 @@ import { useEffect, useRef } from 'react';
 import type Konva from 'konva';
 import '../styles/CombatGrid.css';
 import type { Monster as MonsterType } from '../types/monster';
-import { Stage, Layer, Image } from 'react-konva';
+import { Stage, Layer, Image, Group, Circle, Text } from 'react-konva';
 import useImage from 'use-image';
-import { DND_API_URL } from '../config';
+import { monsterImageUrl, monsterInitials } from '../utils/monster';
+
+const TOKEN_SIZE = 64;
 
 interface CanvasMonster {
     id: string;
@@ -21,26 +23,55 @@ interface CombatGridProps {
     trashBounds?: { x: number; y: number; width: number; height: number };
 }
 
-function MonsterImage({ id, src, x, y, draggable, onDragEnd }: { id: string; src: string; x: number; y: number; draggable?: boolean; onDragEnd?: (id: string, nx: number, ny: number) => void }) {
-    const [image] = useImage(src);
+interface MonsterTokenProps {
+    id: string;
+    monster: MonsterType;
+    x: number;
+    y: number;
+    onDragEnd: (id: string, px: number, py: number) => void;
+}
+
+/** A monster on the board: its image, or an initials disc if it has none or the image fails. */
+function MonsterToken({ id, monster, x, y, onDragEnd }: MonsterTokenProps) {
+    const src = monsterImageUrl(monster);
+    const [image, status] = useImage(src ?? '');
+    const showImage = src && status !== 'failed';
 
     return (
-        <Image
-            image={image}
+        <Group
             x={x}
             y={y}
-            width={64}
-            height={64}
-            draggable={draggable}
+            draggable
             onDragEnd={(e) => {
-                if (!onDragEnd) return;
-                const node = e.target;
-                const pos = node.position(); // { x, y } in stage pixels
-                // we will convert to normalized coords in parent because stageRef is here;
-                // but we can call onDragEnd with pixel coords and let parent normalize.
+                const pos = e.target.position(); // { x, y } in stage pixels; the parent normalises
                 onDragEnd(id, pos.x, pos.y);
             }}
-        />
+        >
+            {showImage ? (
+                <Image image={image} width={TOKEN_SIZE} height={TOKEN_SIZE} />
+            ) : (
+                <>
+                    <Circle
+                        x={TOKEN_SIZE / 2}
+                        y={TOKEN_SIZE / 2}
+                        radius={TOKEN_SIZE / 2 - 2}
+                        fill="#3a1414"
+                        stroke="#bb1e1e"
+                        strokeWidth={3}
+                    />
+                    <Text
+                        text={monsterInitials(monster.name)}
+                        width={TOKEN_SIZE}
+                        height={TOKEN_SIZE}
+                        align="center"
+                        verticalAlign="middle"
+                        fontSize={22}
+                        fontStyle="bold"
+                        fill="#fff"
+                    />
+                </>
+            )}
+        </Group>
     );
 }
 
@@ -119,16 +150,13 @@ export default function CombatGrid({ canvasMonsters = [], onPlaceMonster, onMove
             <Stage ref={stageRef} width={window.innerWidth} height={window.innerHeight}>
                 <Layer>
                     {canvasMonsters.map((cm) => (
-                        <MonsterImage
+                        <MonsterToken
                             key={cm.id}
                             id={cm.id}
-                            src={`${DND_API_URL}${cm.monster.image}`}
+                            monster={cm.monster}
                             x={cm.x * window.innerWidth}
                             y={cm.y * window.innerHeight}
-                            draggable
-                            onDragEnd={(id, px, py) => {
-                                handleDragEnd(id, px, py);
-                            }}
+                            onDragEnd={handleDragEnd}
                         />
                     ))}
                 </Layer>
