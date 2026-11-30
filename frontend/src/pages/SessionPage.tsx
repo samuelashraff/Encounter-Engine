@@ -1,8 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import Header from '../components/Header';
 import BoardArea from '../components/BoardArea';
-import { useSocket } from '../context/SocketContext';
+import { useSocket } from '../context/useSocket';
 import type { AlertColor } from '@mui/material/Alert';
 import SessionSnackbar from '../components/SessionSnackbar';
 import type { Monster } from '../types/monster';
@@ -13,6 +13,17 @@ interface MonsterCanvasInfo {
     x: number;
     y: number;
 }
+
+// Socket payload shapes (to be replaced by shared event types).
+interface SessionJoinedPayload {
+    title?: string;
+    num_players?: number;
+    canvas_monsters?: MonsterCanvasInfo[];
+}
+interface ErrorPayload { message?: string }
+type MonsterMovedPayload = Pick<MonsterCanvasInfo, 'id' | 'x' | 'y'>;
+type MonsterDeletedPayload = Pick<MonsterCanvasInfo, 'id'>;
+interface NumPlayersPayload { num_players: number }
 
 function SessionPage() {
     const { sessionId } = useParams<{ sessionId: string }>();
@@ -41,7 +52,7 @@ function SessionPage() {
     useEffect(() => {
         if (!socket || !sessionId) return;
 
-        const onSessionJoined = (data: any) => {
+        const onSessionJoined = (data: SessionJoinedPayload) => {
             setSessionTitle(data.title ?? "");
             setNumPlayers(data.num_players ?? undefined);
             // set canvas monsters if provided by server
@@ -51,13 +62,13 @@ function SessionPage() {
             updateSnackbar('Joined session successfully!', 'success', true);
         };
         
-        const onError = (data: any) => {
+        const onError = (data: ErrorPayload) => {
             const message = data.message || 'An error occured';
             updateSnackbar(message, 'error', true);
         };
         
         // receive canvas monster events from other clients
-        const onCanvasMonsterAdded = (data: any) => {
+        const onCanvasMonsterAdded = (data: MonsterCanvasInfo) => {
             try {
                 const { id, monster, x, y } = data;
                 if (!id || !monster) return;
@@ -65,27 +76,27 @@ function SessionPage() {
                     if (prev.find(m => m.id === id)) return prev;
                     return [...prev, { id, monster, x, y }];
                 });
-            } catch (e) { /* ignore malformed */ }
+            } catch { /* ignore malformed */ }
         };
 
-        const onCanvasMonsterMoved = (data: any) => {
+        const onCanvasMonsterMoved = (data: MonsterMovedPayload) => {
             try {
                 const { id, x, y } = data;
                 if (!id) return;
                 setCanvasMonsters(prev => prev.map(cm => cm.id === id ? { ...cm, x, y } : cm));
-            } catch (e) { /* ignore malformed */ }
+            } catch { /* ignore malformed */ }
         };
 
-        const onCanvasMonsterDeleted = (data: any) => {
+        const onCanvasMonsterDeleted = (data: MonsterDeletedPayload) => {
             try {
                 const { id } = data;
                 if (!id) return;
                 setCanvasMonsters(prev => prev.filter(cm => cm.id !== id));
                 updateSnackbar('Monster deleted successfully!', 'success', true);
-            } catch (e) { /* ignore malformed */ }
+            } catch { /* ignore malformed */ }
         };
 
-        const onUpdateNumPlayers = (data: any) => {
+        const onUpdateNumPlayers = (data: NumPlayersPayload) => {
             setNumPlayers(data.num_players);
         };
 

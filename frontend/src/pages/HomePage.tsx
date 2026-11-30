@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Box, Modal, Backdrop } from '@mui/material';
 import Header from '../components/Header';
 import SessionSignUpForm from '../components/SessionSignUpForm';
-import { useSocket } from '../context/SocketContext';
+import { useSocket } from '../context/useSocket';
 import type { AlertColor } from '@mui/material/Alert';
 import SessionSnackbar from '../components/SessionSnackbar';
 
@@ -24,23 +24,28 @@ function HomePage() {
 
     function handleJoinSession(e: React.FormEvent) {
         e.preventDefault();
-        if (socket && inputSessionId.trim()) {
-            socket.emit('join_session', { session_id: inputSessionId.trim() });
-            
-            // Listen for session_joined event to navigate
-            const onSessionJoined = () => {
-                socket.off('session_joined', onSessionJoined);
-                const sessionId = inputSessionId.trim();
-                navigate(`/session/${sessionId}`);
-            };
-            socket.once('session_joined', onSessionJoined);
-        }
+        const sessionId = inputSessionId.trim();
+        if (!socket || !sessionId) return;
+
+        // Whichever reply arrives first wins; remove the other listener so a failed
+        // attempt doesn't leave a stale handler behind for the next one.
+        const onSessionJoined = () => {
+            socket.off('error', onError);
+            navigate(`/session/${sessionId}`);
+        };
+        const onError = (data: { message?: string }) => {
+            socket.off('session_joined', onSessionJoined);
+            updateSnackbar(data.message || 'Could not join session.', 'error', true);
+        };
+        socket.once('session_joined', onSessionJoined);
+        socket.once('error', onError);
+        socket.emit('join_session', { session_id: sessionId });
     }
 
     function handleCreateSession(title: string, numPlayers: number) {
         if (socket) {
             // Listen for session_created event to navigate
-            const onSessionCreated = (data: any) => {
+            const onSessionCreated = (data: { session_id: string }) => {
                 socket.off('session_created', onSessionCreated);
                 navigate(`/session/${data.session_id}`);
             };

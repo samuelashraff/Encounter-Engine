@@ -1,4 +1,5 @@
-import React, { useEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
+import type Konva from 'konva';
 import '../styles/CombatGrid.css';
 import type { Monster as MonsterType } from '../types/monster';
 import { Stage, Layer, Image } from 'react-konva';
@@ -45,7 +46,7 @@ function MonsterImage({ id, src, x, y, draggable, onDragEnd }: { id: string; src
 
 export default function CombatGrid({ canvasMonsters = [], onPlaceMonster, onMoveMonster, onDeleteMonster, trashBounds }: CombatGridProps) {
 
-    const stageRef = useRef<any>(null);
+    const stageRef = useRef<Konva.Stage>(null);
 
     useEffect(() => {
         const container = stageRef.current?.container();
@@ -62,8 +63,10 @@ export default function CombatGrid({ canvasMonsters = [], onPlaceMonster, onMove
 
             const monster = JSON.parse(json) as MonsterType;
             const stage = stageRef.current;
+            if (!stage) return;
             stage.setPointersPositions(e);
             const pointerPosition = stage.getPointerPosition();
+            if (!pointerPosition) return;
             console.log('Dropped at', pointerPosition);
 
             // normalize x/y to 0..1 range
