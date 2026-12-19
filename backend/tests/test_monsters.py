@@ -6,26 +6,13 @@ import pytest
 from redis.exceptions import ConnectionError as RedisConnectionError
 
 from monsters import CACHE_KEY, CACHE_TTL_SECONDS, MonsterCatalog
-
-RAW = [
-    {"index": "goblin", "name": "Goblin", "image": "/api/images/monsters/goblin.png",
-     "hit_points": 7, "type": "humanoid", "challenge_rating": 0.25},
-    {"index": "aboleth", "name": "Aboleth", "image": None,
-     "hit_points": 135, "type": "aberration", "challenge_rating": 10},
-]
-
-
-def client_factory(handler):
-    """Make MonsterCatalog's HTTP client answer from `handler` instead of the network."""
-    def factory(**kwargs):
-        return httpx.AsyncClient(transport=httpx.MockTransport(handler), **kwargs)
-    return factory
+from tests.helpers import RAW_MONSTERS, client_factory
 
 
 def api_ok(calls):
     def handler(request):
         calls.append(request)
-        return httpx.Response(200, json={"data": {"monsters": RAW}})
+        return httpx.Response(200, json={"data": {"monsters": RAW_MONSTERS}})
     return handler
 
 

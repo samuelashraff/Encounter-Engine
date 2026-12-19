@@ -2,24 +2,18 @@ import { useEffect, useRef } from 'react';
 import type Konva from 'konva';
 import '../styles/CombatGrid.css';
 import type { Monster as MonsterType } from '../types/monster';
+import type { Token } from '../types/events';
 import { Stage, Layer, Image, Group, Circle, Text } from 'react-konva';
 import useImage from 'use-image';
-import { monsterImageUrl, monsterInitials } from '../utils/monster';
+import { MONSTER_DRAG_TYPE, monsterImageUrl, monsterInitials } from '../utils/monster';
 
 const TOKEN_SIZE = 64;
 
-interface CanvasMonster {
-    id: string;
-    monster: MonsterType;
-    x: number;
-    y: number;
-}
-
 interface CombatGridProps {
-    canvasMonsters?: CanvasMonster[];
-    onPlaceMonster?: (monster: MonsterType, nx: number, ny: number) => void;
-    onMoveMonster?: (id: string, px: number, py: number) => void;
-    onDeleteMonster?: (id: string) => void;
+    tokens: Token[];
+    onPlaceMonster: (monsterIndex: string, nx: number, ny: number) => void;
+    onMoveToken: (id: string, nx: number, ny: number) => void;
+    onRemoveToken: (id: string) => void;
     trashBounds?: { x: number; y: number; width: number; height: number };
 }
 
@@ -75,7 +69,7 @@ function MonsterToken({ id, monster, x, y, onDragEnd }: MonsterTokenProps) {
     );
 }
 
-export default function CombatGrid({ canvasMonsters = [], onPlaceMonster, onMoveMonster, onDeleteMonster, trashBounds }: CombatGridProps) {
+export default function CombatGrid({ tokens, onPlaceMonster, onMoveToken, onRemoveToken, trashBounds }: CombatGridProps) {
 
     const stageRef = useRef<Konva.Stage>(null);
 
@@ -89,22 +83,20 @@ export default function CombatGrid({ canvasMonsters = [], onPlaceMonster, onMove
 
         function handleDrop(e: DragEvent) {
             e.preventDefault();
-            const json = e.dataTransfer?.getData('application/json');
-            if (!json || !onPlaceMonster) return;
+            const monsterIndex = e.dataTransfer?.getData(MONSTER_DRAG_TYPE);
+            if (!monsterIndex) return; // not a monster from the toolbox
 
-            const monster = JSON.parse(json) as MonsterType;
             const stage = stageRef.current;
             if (!stage) return;
             stage.setPointersPositions(e);
             const pointerPosition = stage.getPointerPosition();
             if (!pointerPosition) return;
-            console.log('Dropped at', pointerPosition);
 
             // normalize x/y to 0..1 range
             const nx = pointerPosition.x / stage.width();
             const ny = pointerPosition.y / stage.height();
 
-            onPlaceMonster(monster, nx, ny);
+            onPlaceMonster(monsterIndex, nx, ny);
         }
 
         container.addEventListener('dragover', handleDragOver);
@@ -120,13 +112,11 @@ export default function CombatGrid({ canvasMonsters = [], onPlaceMonster, onMove
     function handleDragEnd(id: string, px: number, py: number): void {
         // convert px/py to normalized using stage dimensions
         const stage = stageRef.current;
-        console.log("Stage currrent:", stage);
         if (!stage) return;
         const nx = px / stage.width();
         const ny = py / stage.height();
-        onMoveMonster?.(id, nx, ny);
 
-        // 🗑️ Check if the monster was dropped in the TrashCan area
+        // 🗑️ Dropped on the trashcan: remove it. Otherwise it's a move. Exactly one event either way.
 
         // Get absolute position in viewport
         const stageBox = stage.container().getBoundingClientRect();
@@ -139,9 +129,9 @@ export default function CombatGrid({ canvasMonsters = [], onPlaceMonster, onMove
             absY >= trashBounds.y &&
             absY <= trashBounds.y + trashBounds.height
         ) {
-            onDeleteMonster?.(id);
+            onRemoveToken(id);
         } else {
-            onMoveMonster?.(id, nx, ny);
+            onMoveToken(id, nx, ny);
         }
     }
 
@@ -149,13 +139,13 @@ export default function CombatGrid({ canvasMonsters = [], onPlaceMonster, onMove
         <div className="combatgrid-root">
             <Stage ref={stageRef} width={window.innerWidth} height={window.innerHeight}>
                 <Layer>
-                    {canvasMonsters.map((cm) => (
+                    {tokens.map((token) => (
                         <MonsterToken
-                            key={cm.id}
-                            id={cm.id}
-                            monster={cm.monster}
-                            x={cm.x * window.innerWidth}
-                            y={cm.y * window.innerHeight}
+                            key={token.id}
+                            id={token.id}
+                            monster={token.monster}
+                            x={token.x * window.innerWidth}
+                            y={token.y * window.innerHeight}
                             onDragEnd={handleDragEnd}
                         />
                     ))}

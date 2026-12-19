@@ -1,8 +1,8 @@
 import { createContext, useContext } from 'react';
-import type { Socket } from 'socket.io-client';
+import type { AppSocket } from '../types/events';
 
 type SocketContextType = {
-    socket: Socket | null;
+    socket: AppSocket | null;
 };
 
 export const SocketContext = createContext<SocketContextType>({ socket: null });

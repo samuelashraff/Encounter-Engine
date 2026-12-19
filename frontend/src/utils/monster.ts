@@ -1,6 +1,9 @@
 import { DND_API_URL } from '../config';
 import type { Monster } from '../types/monster';
 
+/** Drag-and-drop data type for a monster dragged from the toolbox; the payload is its index. */
+export const MONSTER_DRAG_TYPE = 'application/x-encounter-monster';
+
 export function monsterImageUrl(monster: Monster): string | undefined {
     return monster.image ? `${DND_API_URL}${monster.image}` : undefined;
 }

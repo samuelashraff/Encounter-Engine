@@ -1,0 +1,41 @@
+"""Validated shapes of the messages clients send. Anything else is rejected before it reaches Redis."""
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field
+
+# Positions are fractions of the board (0..1) for now; they become grid squares later.
+Coordinate = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
+SessionId = Annotated[str, Field(pattern=r"^[0-9a-f]{8}$")]
+TokenId = Annotated[str, Field(pattern=r"^[0-9a-f]{12}$")]
+
+
+class Request(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class CreateSession(Request):
+    title: Annotated[str, Field(min_length=1, max_length=60)]
+
+
+class JoinSession(Request):
+    session_id: SessionId
+
+
+class LeaveSession(Request):
+    pass
+
+
+class AddToken(Request):
+    monster_index: Annotated[str, Field(min_length=1, max_length=100)]
+    x: Coordinate
+    y: Coordinate
+
+
+class MoveToken(Request):
+    token_id: TokenId
+    x: Coordinate
+    y: Coordinate
+
+
+class RemoveToken(Request):
+    token_id: TokenId

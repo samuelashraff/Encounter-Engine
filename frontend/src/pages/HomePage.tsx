@@ -1,20 +1,37 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useState, type FormEvent } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Box, Modal, Backdrop } from '@mui/material';
 import Header from '../components/Header';
 import SessionSignUpForm from '../components/SessionSignUpForm';
 import { useSocket } from '../context/useSocket';
 import type { AlertColor } from '@mui/material/Alert';
 import SessionSnackbar from '../components/SessionSnackbar';
+import type { HomeNotice } from '../types/navigation';
+import { errorMessage, request } from '../utils/socketRequest';
+
+/** Accepts a bare session code or a pasted link like http://host/session/ab12cd34. */
+function sessionCodeFrom(input: string): string {
+    const trimmed = input.trim();
+    const fromLink = trimmed.match(/\/session\/([^/?#]+)/);
+    return (fromLink ? fromLink[1] : trimmed).toLowerCase();
+}
 
 function HomePage() {
     const { socket } = useSocket();
     const navigate = useNavigate();
+    const location = useLocation();
+    // Set when another page sends us here with a message (e.g. after leaving a session).
+    const notice = location.state as HomeNotice | null;
 
     const [inputSessionId, setInputSessionId] = useState('');
-    const [snackbarOpen, setSnackbarOpen] = useState(false);
-    const [snackbarMessage, setSnackbarMessage] = useState('');
-    const [snackbarSeverity, setSnackbarSeverity] = useState<AlertColor>('success');
+    const [snackbarOpen, setSnackbarOpen] = useState(notice !== null);
+    const [snackbarMessage, setSnackbarMessage] = useState(notice?.message ?? '');
+    const [snackbarSeverity, setSnackbarSeverity] = useState<AlertColor>(notice?.severity ?? 'success');
+
+    // Clear the notice from history so refreshing the page doesn't show it again.
+    useEffect(() => {
+        if (location.state) navigate('.', { replace: true, state: null });
+    }, [location.state, navigate]);
 
     function updateSnackbar(message: string, severity: AlertColor, snackBarOpen: boolean): void {
         setSnackbarMessage(message);
@@ -22,35 +39,20 @@ function HomePage() {
         setSnackbarOpen(snackBarOpen);
     }
 
-    function handleJoinSession(e: React.FormEvent) {
+    // The session page joins (and sends us back here with an error if the code is wrong).
+    function handleJoinSession(e: FormEvent) {
         e.preventDefault();
-        const sessionId = inputSessionId.trim();
-        if (!socket || !sessionId) return;
-
-        // Whichever reply arrives first wins; remove the other listener so a failed
-        // attempt doesn't leave a stale handler behind for the next one.
-        const onSessionJoined = () => {
-            socket.off('error', onError);
-            navigate(`/session/${sessionId}`);
-        };
-        const onError = (data: { message?: string }) => {
-            socket.off('session_joined', onSessionJoined);
-            updateSnackbar(data.message || 'Could not join session.', 'error', true);
-        };
-        socket.once('session_joined', onSessionJoined);
-        socket.once('error', onError);
-        socket.emit('join_session', { session_id: sessionId });
+        const code = sessionCodeFrom(inputSessionId);
+        if (code) navigate(`/session/${code}`);
     }
 
-    function handleCreateSession(title: string, numPlayers: number) {
-        if (socket) {
-            // Listen for session_created event to navigate
-            const onSessionCreated = (data: { session_id: string }) => {
-                socket.off('session_created', onSessionCreated);
-                navigate(`/session/${data.session_id}`);
-            };
-            socket.once('session_created', onSessionCreated);
-            socket.emit('create_session', { title, num_players: numPlayers });
+    async function handleCreateSession(title: string) {
+        if (!socket) return;
+        try {
+            const { session } = await request(socket, 'create_session', { title });
+            navigate(`/session/${session.id}`);
+        } catch (error) {
+            updateSnackbar(errorMessage(error), 'error', true);
         }
     }
 

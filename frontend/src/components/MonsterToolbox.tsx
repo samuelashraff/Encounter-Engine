@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BACKEND_URL } from '../config';
 import type { Monster } from '../types/monster';
-import { formatChallengeRating, monsterImageUrl, monsterInitials } from '../utils/monster';
+import { MONSTER_DRAG_TYPE, formatChallengeRating, monsterImageUrl, monsterInitials } from '../utils/monster';
 import monsterIcon from '../assets/images/MonsterToolboxIcon.png';
 
 type LoadState = 'loading' | 'ready' | 'error';
@@ -45,7 +45,8 @@ function MonsterRow({ monster }: { monster: Monster }) {
             draggable
             title={`Drag ${monster.name} onto the board`}
             onDragStart={(e) => {
-                e.dataTransfer.setData('application/json', JSON.stringify(monster));
+                // Only the index travels; the server looks up the monster's details itself.
+                e.dataTransfer.setData(MONSTER_DRAG_TYPE, monster.index);
             }}
         >
             <MonsterAvatar monster={monster} />

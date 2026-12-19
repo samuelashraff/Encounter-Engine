@@ -7,7 +7,7 @@ interface SessionSignUpFormProps {
     inputSessionId: string;
     setInputSessionId: (id: string) => void;
     handleJoinSession: (e: React.FormEvent) => void;
-    handleCreateSession: (sessionTitle: string, numPlayers: number) => void;
+    handleCreateSession: (sessionTitle: string) => void;
 }
 
 export default function SessionSignUpForm({

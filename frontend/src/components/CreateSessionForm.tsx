@@ -3,7 +3,7 @@ import { TextField, Button } from '@mui/material';
 import '../styles/SessionForm.css';
 
 interface CreateSessionFormProps {
-  onCreate: (sessionTitle: string, numPlayers: number) => void;
+    onCreate: (sessionTitle: string) => void;
 }
 
 
@@ -12,7 +12,7 @@ export default function CreateSessionForm({ onCreate }: CreateSessionFormProps) 
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
-        onCreate(sessionTitle, 1);
+        onCreate(sessionTitle);
     };
 
     return (

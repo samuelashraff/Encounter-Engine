@@ -1,13 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { io, Socket } from 'socket.io-client';
+import { io } from 'socket.io-client';
 import { BACKEND_URL } from '../config';
+import type { AppSocket } from '../types/events';
 import { SocketContext } from './useSocket';
 
 export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-    const [socket, setSocket] = useState<Socket | null>(null);
+    const [socket, setSocket] = useState<AppSocket | null>(null);
 
     useEffect(() => {
-        const socketIo = io(BACKEND_URL);
+        const socketIo: AppSocket = io(BACKEND_URL);
         setSocket(socketIo);
 
         return () => {
