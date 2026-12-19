@@ -26,6 +26,11 @@ Defaults work out of the box for `localhost`. To change them, copy `.env.example
 |---|---|---|
 | `ALLOWED_ORIGINS` | `http://localhost:5173` | Comma-separated frontend origins the backend accepts (CORS + sockets) |
 | `VITE_BACKEND_URL` | *(empty)* | Backend URL used by the browser. Empty means port 8000 on the same host that served the page |
+| `SESSION_TTL_SECONDS` | `86400` (24h) | Sessions are kept while empty and expire after this long without any activity |
+
+Players are identified per browser (an id kept in localStorage), so reloading the page keeps you in
+your session, and two tabs in the same browser count as one player. To try the app as two
+different players on one machine, use a private window or a second browser.
 
 ### Playing over your local network
 

@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 
 import socketio
@@ -6,11 +7,14 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from redis import asyncio as aioredis
+from redis.exceptions import RedisError
 
 import config
 from handlers import register_handlers
 from monsters import MonsterCatalog
 from store import SessionStore
+
+logger = logging.getLogger("uvicorn.error")
 
 
 def create_app(redis=None, catalog: MonsterCatalog | None = None):
@@ -22,10 +26,18 @@ def create_app(redis=None, catalog: MonsterCatalog | None = None):
         catalog = MonsterCatalog(redis)
 
     sio = socketio.AsyncServer(async_mode='asgi', cors_allowed_origins=config.ALLOWED_ORIGINS)
-    register_handlers(sio, SessionStore(redis), catalog)
+    store = SessionStore(redis, ttl_seconds=config.SESSION_TTL_SECONDS)
+    register_handlers(sio, store, catalog)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        # No sockets survive a restart, so any recorded presence is stale. Clients rejoin as they
+        # reconnect. Don't fail startup if Redis isn't up yet (compose may start us first).
+        try:
+            await store.clear_presence()
+        except RedisError as exc:
+            logger.warning("Could not clear stale presence at startup: %s", exc)
+
         # Load the monster catalog in the background so startup isn't blocked on the D&D API.
         loader = None if catalog.ready else asyncio.create_task(catalog.load_until_ready())
         yield

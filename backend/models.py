@@ -7,10 +7,17 @@ from pydantic import BaseModel, ConfigDict, Field
 Coordinate = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
 SessionId = Annotated[str, Field(pattern=r"^[0-9a-f]{8}$")]
 TokenId = Annotated[str, Field(pattern=r"^[0-9a-f]{12}$")]
+# A lowercase UUID the browser generates once and keeps, so a player survives reloads.
+PlayerId = Annotated[str, Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")]
 
 
 class Request(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class ConnectAuth(BaseModel):
+    """The `auth` data a client sends when its socket connects."""
+    player_id: PlayerId
 
 
 class CreateSession(Request):

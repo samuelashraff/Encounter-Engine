@@ -39,11 +39,14 @@ async def server_url(redis, catalog):
 
 @pytest.fixture
 async def new_player(server_url):
-    """Factory for connected players; all are disconnected at the end of the test."""
+    """Factory for connected players (pass a player_id to open another tab for the same player).
+
+    All are disconnected at the end of the test.
+    """
     players = []
 
-    async def connect() -> Player:
-        player = Player()
+    async def connect(player_id: str | None = None) -> Player:
+        player = Player(player_id)
         await player.connect(server_url)
         players.append(player)
         return player

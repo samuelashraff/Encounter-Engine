@@ -3,8 +3,12 @@
 Every client -> server event replies through a Socket.IO acknowledgement:
     {"ok": True, ...data}  or  {"ok": False, "error": "message"}
 
-Which session a socket belongs to is stored server-side (sio.save_session) when it creates
-or joins one; it is never taken from the message, so sockets can only touch their own session.
+Each socket's state lives server-side (sio.save_session): the player_id it connected with
+and, once it creates or joins one, its session_id. The session is never taken from the
+message, so sockets can only touch their own session.
+
+Players are identified by the player_id their browser keeps, not by socket, so reloading the
+page (a new socket) is the same player, and two tabs count as one player.
 
 Server -> room broadcasts: token_added, token_moved, token_removed, players_changed.
 """
@@ -12,8 +16,10 @@ import functools
 import logging
 
 from pydantic import ValidationError
+from socketio.exceptions import ConnectionRefusedError
 
-from models import AddToken, CreateSession, JoinSession, LeaveSession, MoveToken, RemoveToken
+from models import (AddToken, ConnectAuth, CreateSession, JoinSession, LeaveSession, MoveToken,
+                    RemoveToken)
 from monsters import MonsterCatalog
 from store import SessionStore
 
@@ -60,41 +66,52 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
         return (await sio.get_session(sid)).get("session_id")
 
     async def require_session(sid) -> str:
-        session_id = await current_session_id(sid)
+        state = await sio.get_session(sid)
+        session_id = state.get("session_id")
         if session_id is None:
             raise RequestError("Join a session first.")
-        if not await store.session_exists(session_id):
-            await sio.save_session(sid, {})
+        if not await store.session_exists(session_id):  # it expired
+            await sio.save_session(sid, {"player_id": state["player_id"]})
             raise RequestError("This session no longer exists.")
         return session_id
 
-    async def broadcast_player_count(session_id: str, skip_sid=None):
-        count = await store.member_count(session_id)
+    async def broadcast_player_count(session_id: str, count: int, skip_sid=None):
         await sio.emit("players_changed", {"num_players": count}, room=session_id, skip_sid=skip_sid)
 
     async def enter(sid, session_id: str):
-        await store.add_member(session_id, sid)
+        state = await sio.get_session(sid)
+        count = await store.add_presence(session_id, state["player_id"])
         await sio.enter_room(sid, session_id)
-        await sio.save_session(sid, {"session_id": session_id})
-        await broadcast_player_count(session_id, skip_sid=sid)
+        await sio.save_session(sid, {**state, "session_id": session_id})
+        await broadcast_player_count(session_id, count, skip_sid=sid)
 
     async def leave_current(sid):
-        session_id = await current_session_id(sid)
+        state = await sio.get_session(sid)
+        session_id = state.get("session_id")
         if session_id is None:
             return
-        await sio.save_session(sid, {})
+        await sio.save_session(sid, {"player_id": state["player_id"]})
         await sio.leave_room(sid, session_id)
-        if await store.remove_member(session_id, sid) > 0:
-            await broadcast_player_count(session_id)
+        remaining = await store.remove_presence(session_id, state["player_id"])
+        if remaining > 0:
+            await broadcast_player_count(session_id, remaining)
 
     async def session_state(session_id: str) -> dict:
         return {
             "session": await store.get_session(session_id),
             "tokens": await store.list_tokens(session_id),
-            "num_players": await store.member_count(session_id),
+            "num_players": await store.player_count(session_id),
         }
 
     # --- connection -----------------------------------------------------------------------
+
+    @sio.event
+    async def connect(sid, environ, auth=None):
+        try:
+            player_id = ConnectAuth.model_validate(auth or {}).player_id
+        except ValidationError:
+            raise ConnectionRefusedError("A valid player_id is required to connect.") from None
+        await sio.save_session(sid, {"player_id": player_id})
 
     @sio.event
     async def disconnect(sid, reason=None):

@@ -1,5 +1,6 @@
 """Shared test data and helpers."""
 import asyncio
+import uuid
 
 import httpx
 import socketio
@@ -24,9 +25,13 @@ def client_factory(handler):
 
 
 class Player:
-    """A Socket.IO client that records every broadcast it receives."""
+    """A Socket.IO client (one browser tab) that records every broadcast it receives.
 
-    def __init__(self):
+    Tabs created with the same player_id behave like the same browser: same player.
+    """
+
+    def __init__(self, player_id: str | None = None):
+        self.player_id = player_id or str(uuid.uuid4())
         self.sio = socketio.AsyncClient(reconnection=False)
         self.events: list[tuple[str, object]] = []
 
@@ -35,7 +40,7 @@ class Player:
             self.events.append((event, data))
 
     async def connect(self, url: str):
-        await self.sio.connect(url, transports=["websocket"])
+        await self.sio.connect(url, transports=["websocket"], auth={"player_id": self.player_id})
 
     async def call(self, event: str, data: dict | None = None) -> dict:
         """Emit an event and return the server's acknowledgement."""

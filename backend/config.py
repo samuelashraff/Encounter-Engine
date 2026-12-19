@@ -13,3 +13,6 @@ ALLOWED_ORIGINS = [
     for origin in getenv("ALLOWED_ORIGINS", "http://localhost:5173").split(",")
     if origin.strip()
 ]
+
+# Sessions expire after this long without any activity (default: 24 hours).
+SESSION_TTL_SECONDS = int(getenv("SESSION_TTL_SECONDS", str(24 * 60 * 60)))

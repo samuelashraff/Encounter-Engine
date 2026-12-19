@@ -2,33 +2,38 @@
 
 Keys per session:
     session:{id}            hash   title
-    session:{id}:users      set    socket ids of connected members
+    session:{id}:presence   hash   player_id -> number of that player's open connections
     session:{id}:tokens     hash   token_id -> JSON {id, kind, monster}
     session:{id}:positions  hash   token_id -> JSON {x, y}
 
-Every write is a single atomic Redis operation (or MULTI / Lua script), so concurrent
-events can't overwrite each other the way the old read-modify-write JSON blob did.
+Every write is a single atomic Redis operation (MULTI or a Lua script), so concurrent events
+can't overwrite each other. Every write also resets the expiry of all of the session's keys:
+sessions are never deleted when they empty, they expire after `ttl_seconds` without activity.
 """
 import json
 import secrets
 
+DEFAULT_TTL_SECONDS = 24 * 60 * 60
+
+# KEYS: tokens, positions, then every session key. ARGV: token_id, position JSON, ttl.
 # Move only if the token still exists, so a move can't resurrect a token removed a moment ago.
 MOVE_TOKEN_LUA = """
-if redis.call('HEXISTS', KEYS[1], ARGV[1]) == 1 then
-    redis.call('HSET', KEYS[2], ARGV[1], ARGV[2])
-    return 1
+if redis.call('HEXISTS', KEYS[1], ARGV[1]) == 0 then
+    return 0
 end
-return 0
+redis.call('HSET', KEYS[2], ARGV[1], ARGV[2])
+for i = 3, #KEYS do redis.call('EXPIRE', KEYS[i], ARGV[3]) end
+return 1
 """
 
-# Remove a member; when the last one leaves, delete the whole session.
-REMOVE_MEMBER_LUA = """
-redis.call('SREM', KEYS[1], ARGV[1])
-local remaining = redis.call('SCARD', KEYS[1])
-if remaining == 0 then
-    redis.call('DEL', KEYS[1], KEYS[2], KEYS[3], KEYS[4])
+# KEYS: presence, then every session key. ARGV: player_id, ttl.
+# One of the player's connections left; they're gone once their last connection is.
+REMOVE_PRESENCE_LUA = """
+if redis.call('HINCRBY', KEYS[1], ARGV[1], -1) <= 0 then
+    redis.call('HDEL', KEYS[1], ARGV[1])
 end
-return remaining
+for i = 2, #KEYS do redis.call('EXPIRE', KEYS[i], ARGV[2]) end
+return redis.call('HLEN', KEYS[1])
 """
 
 
@@ -36,8 +41,8 @@ def _session_key(session_id: str) -> str:
     return f"session:{session_id}"
 
 
-def _users_key(session_id: str) -> str:
-    return f"session:{session_id}:users"
+def _presence_key(session_id: str) -> str:
+    return f"session:{session_id}:presence"
 
 
 def _tokens_key(session_id: str) -> str:
@@ -48,19 +53,34 @@ def _positions_key(session_id: str) -> str:
     return f"session:{session_id}:positions"
 
 
+def _all_keys(session_id: str) -> list[str]:
+    return [_session_key(session_id), _presence_key(session_id),
+            _tokens_key(session_id), _positions_key(session_id)]
+
+
 class SessionStore:
-    def __init__(self, redis):
+    def __init__(self, redis, ttl_seconds: int = DEFAULT_TTL_SECONDS):
         self._redis = redis
+        self._ttl = ttl_seconds
         self._move_token = redis.register_script(MOVE_TOKEN_LUA)
-        self._remove_member = redis.register_script(REMOVE_MEMBER_LUA)
+        self._remove_presence = redis.register_script(REMOVE_PRESENCE_LUA)
+
+    def _refresh_expiry(self, pipe, session_id: str) -> None:
+        """Queue an EXPIRE for every key of the session (a no-op for keys that don't exist)."""
+        for key in _all_keys(session_id):
+            pipe.expire(key, self._ttl)
 
     # --- sessions -------------------------------------------------------------------------
 
     async def create_session(self, title: str) -> dict:
         while True:
             session_id = secrets.token_hex(4)
-            # HSETNX only succeeds if the field is new, so an (unlikely) id collision retries.
-            if await self._redis.hsetnx(_session_key(session_id), "title", title):
+            async with self._redis.pipeline(transaction=True) as pipe:
+                # HSETNX only succeeds if the field is new, so an (unlikely) id collision retries.
+                pipe.hsetnx(_session_key(session_id), "title", title)
+                pipe.expire(_session_key(session_id), self._ttl)
+                created, _ = await pipe.execute()
+            if created:
                 return {"id": session_id, "title": title}
 
     async def get_session(self, session_id: str) -> dict | None:
@@ -70,24 +90,34 @@ class SessionStore:
     async def session_exists(self, session_id: str) -> bool:
         return bool(await self._redis.exists(_session_key(session_id)))
 
-    # --- members --------------------------------------------------------------------------
+    # --- presence -------------------------------------------------------------------------
 
-    async def add_member(self, session_id: str, sid: str) -> int:
-        """Add a socket to the session and return the new member count."""
+    async def add_presence(self, session_id: str, player_id: str) -> int:
+        """Record one more connection for the player and return the number of players present."""
         async with self._redis.pipeline(transaction=True) as pipe:
-            pipe.sadd(_users_key(session_id), sid)
-            pipe.scard(_users_key(session_id))
-            _, count = await pipe.execute()
-        return count
+            pipe.hincrby(_presence_key(session_id), player_id, 1)
+            self._refresh_expiry(pipe, session_id)
+            pipe.hlen(_presence_key(session_id))
+            results = await pipe.execute()
+        return results[-1]
 
-    async def remove_member(self, session_id: str, sid: str) -> int:
-        """Remove a socket and return how many remain (the session is deleted at zero)."""
-        keys = [_users_key(session_id), _session_key(session_id),
-                _tokens_key(session_id), _positions_key(session_id)]
-        return await self._remove_member(keys=keys, args=[sid])
+    async def remove_presence(self, session_id: str, player_id: str) -> int:
+        """Record one connection fewer for the player and return the number of players present."""
+        keys = [_presence_key(session_id), *_all_keys(session_id)]
+        return await self._remove_presence(keys=keys, args=[player_id, self._ttl])
 
-    async def member_count(self, session_id: str) -> int:
-        return await self._redis.scard(_users_key(session_id))
+    async def player_count(self, session_id: str) -> int:
+        return await self._redis.hlen(_presence_key(session_id))
+
+    async def clear_presence(self) -> int:
+        """Forget every recorded connection. Run at startup, when no sockets can be connected.
+
+        Assumes a single backend process; with several, each would need its own presence records.
+        """
+        keys = [key async for key in self._redis.scan_iter(match="session:*:presence")]
+        if keys:
+            await self._redis.delete(*keys)
+        return len(keys)
 
     # --- tokens ---------------------------------------------------------------------------
 
@@ -111,12 +141,14 @@ class SessionStore:
         async with self._redis.pipeline(transaction=True) as pipe:
             pipe.hset(_tokens_key(session_id), token["id"], json.dumps(token))
             pipe.hset(_positions_key(session_id), token["id"], json.dumps({"x": x, "y": y}))
+            self._refresh_expiry(pipe, session_id)
             await pipe.execute()
 
     async def move_token(self, session_id: str, token_id: str, x: float, y: float) -> bool:
         """Returns False if the token doesn't exist (e.g. it was just removed)."""
-        keys = [_tokens_key(session_id), _positions_key(session_id)]
-        moved = await self._move_token(keys=keys, args=[token_id, json.dumps({"x": x, "y": y})])
+        keys = [_tokens_key(session_id), _positions_key(session_id), *_all_keys(session_id)]
+        moved = await self._move_token(
+            keys=keys, args=[token_id, json.dumps({"x": x, "y": y}), self._ttl])
         return bool(moved)
 
     async def remove_token(self, session_id: str, token_id: str) -> bool:
@@ -124,5 +156,6 @@ class SessionStore:
         async with self._redis.pipeline(transaction=True) as pipe:
             pipe.hdel(_tokens_key(session_id), token_id)
             pipe.hdel(_positions_key(session_id), token_id)
-            removed, _ = await pipe.execute()
+            self._refresh_expiry(pipe, session_id)
+            removed, *_ = await pipe.execute()
         return bool(removed)
