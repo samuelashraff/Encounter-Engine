@@ -3,8 +3,10 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
 
-# Positions are fractions of the board (0..1) for now; they become grid squares later.
-Coordinate = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
+# Positions are in grid squares and mark a token's centre. This is only a sanity limit; the
+# handlers also check positions against the session's actual board size.
+MAX_BOARD_SQUARES = 500
+Coordinate = Annotated[float, Field(ge=0, le=MAX_BOARD_SQUARES, allow_inf_nan=False)]
 SessionId = Annotated[str, Field(pattern=r"^[0-9a-f]{8}$")]
 TokenId = Annotated[str, Field(pattern=r"^[0-9a-f]{12}$")]
 # A lowercase UUID the browser generates once and keeps, so a player survives reloads.

@@ -13,7 +13,7 @@ async def test_create_and_join_share_session_state(new_player):
     player = await new_player()
     state = await player.join(session_id)
 
-    assert state["session"] == {"id": session_id, "title": "Goblin ambush"}
+    assert state["session"] == {"id": session_id, "title": "Goblin ambush", "cols": 40, "rows": 30}
     assert state["tokens"] == []
     assert state["num_players"] == 2
     assert await dm.wait_for("players_changed") == {"num_players": 2}
@@ -64,7 +64,7 @@ async def test_invalid_token_requests_are_rejected(new_player):
     await dm.create()
 
     for payload in [
-        {"monster_index": "goblin", "x": 9, "y": -3},                 # off the board
+        {"monster_index": "goblin", "x": -1, "y": 3},                 # negative position
         {"monster_index": "goblin", "x": float("nan"), "y": 0.5},     # not a real number
         {"monster_index": "goblin"},                                  # missing position
         {"monster_index": "not-a-monster", "x": 0.5, "y": 0.5},       # unknown monster
@@ -156,3 +156,16 @@ async def test_disconnecting_counts_as_leaving(new_player):
 
     await player.sio.disconnect()
     assert await dm.wait_for("players_changed", count=2) == {"num_players": 1}
+
+
+async def test_positions_must_be_on_the_sessions_board(new_player):
+    """Positions are grid squares; the default board is 40 x 30, edges included."""
+    dm = await new_player()
+    await dm.create()
+
+    corner = await dm.add_goblin(40, 30)
+    assert (corner["x"], corner["y"]) == (40, 30)
+
+    off_board = {"ok": False, "error": "That position is off the board."}
+    assert await dm.call("add_token", {"monster_index": "goblin", "x": 40.5, "y": 1}) == off_board
+    assert await dm.call("move_token", {"token_id": corner["id"], "x": 1, "y": 30.5}) == off_board

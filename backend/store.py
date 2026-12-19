@@ -1,7 +1,7 @@
 """All Redis access for sessions and tokens.
 
 Keys per session:
-    session:{id}            hash   title
+    session:{id}            hash   title, cols, rows (board size in grid squares)
     session:{id}:presence   hash   player_id -> number of that player's open connections
     session:{id}:tokens     hash   token_id -> JSON {id, kind, monster}
     session:{id}:positions  hash   token_id -> JSON {x, y}
@@ -14,6 +14,18 @@ import json
 import secrets
 
 DEFAULT_TTL_SECONDS = 24 * 60 * 60
+DEFAULT_BOARD_COLS = 40
+DEFAULT_BOARD_ROWS = 30
+
+# KEYS: session. ARGV: title, cols, rows, ttl. Fails if the (randomly chosen) id is taken.
+CREATE_SESSION_LUA = """
+if redis.call('EXISTS', KEYS[1]) == 1 then
+    return 0
+end
+redis.call('HSET', KEYS[1], 'title', ARGV[1], 'cols', ARGV[2], 'rows', ARGV[3])
+redis.call('EXPIRE', KEYS[1], ARGV[4])
+return 1
+"""
 
 # KEYS: tokens, positions, then every session key. ARGV: token_id, position JSON, ttl.
 # Move only if the token still exists, so a move can't resurrect a token removed a moment ago.
@@ -62,6 +74,7 @@ class SessionStore:
     def __init__(self, redis, ttl_seconds: int = DEFAULT_TTL_SECONDS):
         self._redis = redis
         self._ttl = ttl_seconds
+        self._create_session = redis.register_script(CREATE_SESSION_LUA)
         self._move_token = redis.register_script(MOVE_TOKEN_LUA)
         self._remove_presence = redis.register_script(REMOVE_PRESENCE_LUA)
 
@@ -72,20 +85,26 @@ class SessionStore:
 
     # --- sessions -------------------------------------------------------------------------
 
-    async def create_session(self, title: str) -> dict:
+    async def create_session(self, title: str, cols: int = DEFAULT_BOARD_COLS,
+                             rows: int = DEFAULT_BOARD_ROWS) -> dict:
         while True:
             session_id = secrets.token_hex(4)
-            async with self._redis.pipeline(transaction=True) as pipe:
-                # HSETNX only succeeds if the field is new, so an (unlikely) id collision retries.
-                pipe.hsetnx(_session_key(session_id), "title", title)
-                pipe.expire(_session_key(session_id), self._ttl)
-                created, _ = await pipe.execute()
-            if created:
-                return {"id": session_id, "title": title}
+            # An (unlikely) id collision just retries with another id.
+            if await self._create_session(keys=[_session_key(session_id)],
+                                          args=[title, cols, rows, self._ttl]):
+                return {"id": session_id, "title": title, "cols": cols, "rows": rows}
 
     async def get_session(self, session_id: str) -> dict | None:
-        title = await self._redis.hget(_session_key(session_id), "title")
-        return None if title is None else {"id": session_id, "title": title}
+        fields = await self._redis.hgetall(_session_key(session_id))
+        if "title" not in fields:
+            return None
+        return {
+            "id": session_id,
+            "title": fields["title"],
+            # Sessions created before boards had a size get the default one.
+            "cols": int(fields.get("cols", DEFAULT_BOARD_COLS)),
+            "rows": int(fields.get("rows", DEFAULT_BOARD_ROWS)),
+        }
 
     async def session_exists(self, session_id: str) -> bool:
         return bool(await self._redis.exists(_session_key(session_id)))

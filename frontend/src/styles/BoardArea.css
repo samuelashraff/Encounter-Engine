@@ -104,8 +104,10 @@
   position: relative; /* allow absolute-positioned overlays */
 }
 
+/* The board fills the whole area under the header; overlays float above it. */
 .canvas-area {
-  height: 100%;
+  position: absolute;
+  inset: 0;
 }
 
 /* Monster toolbox positioning and popup */

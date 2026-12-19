@@ -3,12 +3,18 @@ import type { Monster } from './monster';
 
 // The client/server contract. Must match backend/handlers.py and backend/models.py.
 
-export interface SessionInfo {
+/** Board size in grid squares. */
+export interface BoardSize {
+    cols: number;
+    rows: number;
+}
+
+export interface SessionInfo extends BoardSize {
     id: string;
     title: string;
 }
 
-/** Something placed on the board. Positions are fractions of the board (0..1) for now. */
+/** Something placed on the board. x/y are in grid squares and mark the token's centre. */
 export interface Token {
     id: string;
     kind: 'monster';

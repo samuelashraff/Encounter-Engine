@@ -5,19 +5,25 @@ import BoardArea from '../components/BoardArea';
 import { useSocket } from '../context/useSocket';
 import type { AlertColor } from '@mui/material/Alert';
 import SessionSnackbar from '../components/SessionSnackbar';
-import type { ServerToClientEvents, Token } from '../types/events';
+import type { BoardSize, ServerToClientEvents, Token } from '../types/events';
 import type { HomeNotice } from '../types/navigation';
 import { errorMessage, request } from '../utils/socketRequest';
 
-/** Keep positions on the board; the server rejects anything outside 0..1. */
-const clampToBoard = (value: number) => Math.min(1, Math.max(0, value));
+/** Keep a position on the board (in grid squares); the server rejects anything off it. */
+function clampToBoard(board: BoardSize, x: number, y: number) {
+    return {
+        x: Math.min(board.cols, Math.max(0, x)),
+        y: Math.min(board.rows, Math.max(0, y)),
+    };
+}
 
 function SessionPage() {
     const { sessionId } = useParams<{ sessionId: string }>();
     const navigate = useNavigate();
     const { socket } = useSocket();
 
-    // Tokens placed on the board (positions are fractions of the board)
+    // The board's size in grid squares (known once we've joined) and the tokens on it
+    const [board, setBoard] = useState<BoardSize | null>(null);
     const [tokens, setTokens] = useState<Token[]>([]);
 
     // Session states
@@ -63,6 +69,7 @@ function SessionPage() {
                 const state = await request(socket, 'join_session', { session_id: sessionId });
                 if (!active) return;
                 setSessionTitle(state.session.title);
+                setBoard({ cols: state.session.cols, rows: state.session.rows });
                 setTokens(state.tokens);
                 setNumPlayers(state.num_players);
                 updateSnackbar('Joined session successfully!', 'success', true);
@@ -92,17 +99,17 @@ function SessionPage() {
 
     // The server creates the token and broadcasts token_added to everyone, including us.
     async function addToken(monsterIndex: string, x: number, y: number) {
-        if (!socket) return;
+        if (!socket || !board) return;
         try {
-            await request(socket, 'add_token', { monster_index: monsterIndex, x: clampToBoard(x), y: clampToBoard(y) });
+            await request(socket, 'add_token', { monster_index: monsterIndex, ...clampToBoard(board, x, y) });
         } catch (error) {
             showError(error);
         }
     }
 
     async function moveToken(id: string, x: number, y: number) {
-        if (!socket) return;
-        const position = { x: clampToBoard(x), y: clampToBoard(y) };
+        if (!socket || !board) return;
+        const position = clampToBoard(board, x, y);
         setTokens(prev => prev.map(t => t.id === id ? { ...t, ...position } : t));
         try {
             await request(socket, 'move_token', { token_id: id, ...position });
@@ -141,6 +148,7 @@ function SessionPage() {
                 showLeaveButton={true}
             />
             <BoardArea
+                board={board}
                 tokens={tokens}
                 onAddToken={addToken}
                 onMoveToken={moveToken}

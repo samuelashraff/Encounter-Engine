@@ -1,13 +1,11 @@
-/* Drag-and-drop visuals removed: grid is click-only */
+/* The Konva stage is sized to this element (ResizeObserver), so it must have a real size. */
 .combatgrid-root {
-  display: flex;
-  justify-content: center;
-  align-items: center;
   height: 100%;
   width: 100%;
-  box-sizing: border-box;
-  padding: 2rem;
+  overflow: hidden;
+  cursor: grab; /* drag empty space to pan */
 }
+.combatgrid-root:active { cursor: grabbing; }
 
 .combatgrid-grid {
   display: grid;

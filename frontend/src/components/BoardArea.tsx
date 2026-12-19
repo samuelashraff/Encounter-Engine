@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef } from 'react';
 import CombatGrid from './CombatGrid';
 import '../styles/BoardArea.css';
 import SessionInfoPanel from './SessionInfoPanel';
 import MonsterToolbox from './MonsterToolbox';
-import type { Token } from '../types/events';
+import type { BoardSize, Token } from '../types/events';
 import TrashcanBox from './TrashcanBox';
 
 interface BoardAreaProps {
+    board: BoardSize | null;
     tokens: Token[];
     onAddToken: (monsterIndex: string, x: number, y: number) => void;
     onMoveToken: (id: string, x: number, y: number) => void;
@@ -16,25 +17,15 @@ interface BoardAreaProps {
     numPlayers?: number;
 }
 
-export default function BoardArea({ tokens, onAddToken, onMoveToken, onRemoveToken, sessionId, sessionTitle, numPlayers }: BoardAreaProps) {
+export default function BoardArea({ board, tokens, onAddToken, onMoveToken, onRemoveToken, sessionId, sessionTitle, numPlayers }: BoardAreaProps) {
 
     const trashRef = useRef<HTMLDivElement>(null);
-    const [trashBounds, setTrashBounds] = useState<{ x: number; y: number; width: number; height: number }>();
 
-    useEffect(() => {
-        if (!trashRef.current) return;
-
-        const rect = trashRef.current.getBoundingClientRect();
-        setTrashBounds({ x: rect.left, y: rect.top, width: rect.width, height: rect.height });
-
-        // Update bounds on resize
-        const handleResize = () => {
-            const rect = trashRef.current?.getBoundingClientRect();
-            if (rect) setTrashBounds({ x: rect.left, y: rect.top, width: rect.width, height: rect.height });
-        };
-        window.addEventListener('resize', handleResize);
-        return () => window.removeEventListener('resize', handleResize);
-    }, []);
+    // Measured at drop time, so it's right even if the layout shifted since the page loaded.
+    function isOverTrash(clientX: number, clientY: number): boolean {
+        const rect = trashRef.current?.getBoundingClientRect();
+        return !!rect && clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom;
+    }
 
     return (
         <div className="boardarea-root">
@@ -48,13 +39,16 @@ export default function BoardArea({ tokens, onAddToken, onMoveToken, onRemoveTok
             </div>
             <MonsterToolbox />
             <div className="canvas-area">
-                <CombatGrid
-                    tokens={tokens}
-                    onPlaceMonster={onAddToken}
-                    onMoveToken={onMoveToken}
-                    onRemoveToken={onRemoveToken}
-                    trashBounds={trashBounds}
-                />
+                {board && (
+                    <CombatGrid
+                        board={board}
+                        tokens={tokens}
+                        onPlaceMonster={onAddToken}
+                        onMoveToken={onMoveToken}
+                        onRemoveToken={onRemoveToken}
+                        isOverTrash={isOverTrash}
+                    />
+                )}
             </div>
         </div>
     );

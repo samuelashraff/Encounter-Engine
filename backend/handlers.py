@@ -65,15 +65,21 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
     async def current_session_id(sid) -> str | None:
         return (await sio.get_session(sid)).get("session_id")
 
-    async def require_session(sid) -> str:
+    async def require_session(sid) -> dict:
+        """The session this socket has joined; raises if it hasn't joined one (or it expired)."""
         state = await sio.get_session(sid)
         session_id = state.get("session_id")
         if session_id is None:
             raise RequestError("Join a session first.")
-        if not await store.session_exists(session_id):  # it expired
+        session = await store.get_session(session_id)
+        if session is None:  # it expired
             await sio.save_session(sid, {"player_id": state["player_id"]})
             raise RequestError("This session no longer exists.")
-        return session_id
+        return session
+
+    def require_on_board(session: dict, x: float, y: float) -> None:
+        if x > session["cols"] or y > session["rows"]:
+            raise RequestError("That position is off the board.")
 
     async def broadcast_player_count(session_id: str, count: int, skip_sid=None):
         await sio.emit("players_changed", {"num_players": count}, room=session_id, skip_sid=skip_sid)
@@ -148,7 +154,9 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
     @event("add_token")
     async def add_token(sid, data):
         request = parse(AddToken, data)
-        session_id = await require_session(sid)
+        session = await require_session(sid)
+        session_id = session["id"]
+        require_on_board(session, request.x, request.y)
         if not catalog.ready:
             raise RequestError("Monsters are still loading, try again in a moment.")
         monster = catalog.get(request.monster_index)
@@ -164,7 +172,9 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
     @event("move_token")
     async def move_token(sid, data):
         request = parse(MoveToken, data)
-        session_id = await require_session(sid)
+        session = await require_session(sid)
+        session_id = session["id"]
+        require_on_board(session, request.x, request.y)
         if not await store.move_token(session_id, request.token_id, request.x, request.y):
             raise RequestError("That token no longer exists.")
         await sio.emit("token_moved", {"token_id": request.token_id, "x": request.x, "y": request.y},
@@ -174,7 +184,7 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
     @event("remove_token")
     async def remove_token(sid, data):
         request = parse(RemoveToken, data)
-        session_id = await require_session(sid)
+        session_id = (await require_session(sid))["id"]
         # Removing a token someone else already removed is fine; only broadcast real removals.
         if await store.remove_token(session_id, request.token_id):
             await sio.emit("token_removed", {"token_id": request.token_id}, room=session_id)
