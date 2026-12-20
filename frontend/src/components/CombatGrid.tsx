@@ -5,6 +5,7 @@ import type { BoardSize, Token } from '../types/events';
 import { Stage, Layer, Image, Group, Circle, Text, Rect } from 'react-konva';
 import useImage from 'use-image';
 import { useElementSize } from '../hooks/useElementSize';
+import { theme } from '../theme';
 import { MONSTER_DRAG_TYPE, monsterImageUrl, monsterInitials } from '../utils/monster';
 
 // Positions are in grid squares; this is how big a square is at 100% zoom. Tokens are one square.
@@ -73,7 +74,7 @@ function MonsterToken({ token, board, onDragEnd }: MonsterTokenProps) {
                         y={TOKEN_SIZE / 2}
                         radius={TOKEN_SIZE / 2 - 2}
                         fill="#3a1414"
-                        stroke="#bb1e1e"
+                        stroke={theme.palette.primary.main}
                         strokeWidth={3}
                     />
                     <Text
@@ -84,7 +85,7 @@ function MonsterToken({ token, board, onDragEnd }: MonsterTokenProps) {
                         verticalAlign="middle"
                         fontSize={22}
                         fontStyle="bold"
-                        fill="#fff"
+                        fill={theme.palette.common.white}
                     />
                 </>
             )}

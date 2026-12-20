@@ -23,13 +23,8 @@
   flex-direction: column;
 }
 
+/* Colours come from the MUI theme's primary palette (theme.ts). */
 .sessionform-join-btn {
-  background: #bb1e1eff !important;
-  color: #fff;
   font-weight: 600;
   margin-top: 0.5rem;
-  transition: background 0.2s;
-}
-.sessionform-join-btn:hover {
-  background: #7a1010 !important;
 }

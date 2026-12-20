@@ -26,26 +26,16 @@ export default function CreateSessionForm({ onCreate }: CreateSessionFormProps) 
                     required
                     value={sessionTitle}
                     onChange={e => setSessionTitle(e.target.value)}
-                    slotProps={{
-                        input: { style: { color: '#fff' } },
-                        inputLabel: { style: { color: '#fff' } }
-                    }}
-                    sx={{
-                        mb: 2,
-                        '& .MuiOutlinedInput-root': {
-                            '& fieldset': { borderColor: '#bb1e1eff' },
-                            '&:hover fieldset': { borderColor: '#bb1e1eff' },
-                            '&.Mui-focused fieldset': { borderColor: '#bb1e1eff' },
-                        },
-                    }}
+                    slotProps={{ htmlInput: { maxLength: 60 } }} // the server's limit
+                    sx={{ mb: 2 }}
                 />
                 <Button
                     type="submit"
                     variant="contained"
                     fullWidth
-                    className="sessionform-join-btn sessionform-create-btn"
+                    className="sessionform-join-btn"
                 >
-          Create Session
+                    Create Session
                 </Button>
             </form>
         </div>

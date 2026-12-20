@@ -27,8 +27,7 @@ export default function SessionSnackbar({
                 severity={severity}
                 sx={{
                     width: '100%',
-                    bgcolor: severity === 'success' ? '#2e7d32' : '#bc0f0f',
-                    color: '#fff',
+                    bgcolor: `${severity}.main`, // from the theme palette
                     fontWeight: 600,
                     fontSize: 18,
                 }}

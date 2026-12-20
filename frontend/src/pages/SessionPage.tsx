@@ -3,10 +3,8 @@ import { useParams, useNavigate } from 'react-router-dom';
 import Header from '../components/Header';
 import BoardArea from '../components/BoardArea';
 import { useSocket } from '../context/useSocket';
-import type { AlertColor } from '@mui/material/Alert';
-import SessionSnackbar from '../components/SessionSnackbar';
+import { useSnackbar } from '../context/useSnackbar';
 import type { BoardSize, ServerToClientEvents, Token } from '../types/events';
-import type { HomeNotice } from '../types/navigation';
 import { errorMessage, request } from '../utils/socketRequest';
 
 /** Keep a position on the board (in grid squares); the server rejects anything off it. */
@@ -21,6 +19,7 @@ function SessionPage() {
     const { sessionId } = useParams<{ sessionId: string }>();
     const navigate = useNavigate();
     const { socket } = useSocket();
+    const showSnackbar = useSnackbar();
 
     // The board's size in grid squares (known once we've joined) and the tokens on it
     const [board, setBoard] = useState<BoardSize | null>(null);
@@ -30,19 +29,8 @@ function SessionPage() {
     const [sessionTitle, setSessionTitle] = useState("");
     const [numPlayers, setNumPlayers] = useState<number | undefined>(undefined);
 
-    // SnackBar states
-    const [snackbarOpen, setSnackbarOpen] = useState(false);
-    const [snackbarMessage, setSnackbarMessage] = useState('');
-    const [snackbarSeverity, setSnackbarSeverity] = useState<AlertColor>('success');
-
-    function updateSnackbar(message: string, severity: AlertColor, snackBarOpen: boolean): void {
-        setSnackbarMessage(message);
-        setSnackbarSeverity(severity);
-        setSnackbarOpen(snackBarOpen);
-    }
-
     function showError(error: unknown) {
-        updateSnackbar(errorMessage(error), 'error', true);
+        showSnackbar(errorMessage(error), 'error');
     }
 
     // Websocket useEffect: join the session and keep the board in sync with other players
@@ -72,11 +60,11 @@ function SessionPage() {
                 setBoard({ cols: state.session.cols, rows: state.session.rows });
                 setTokens(state.tokens);
                 setNumPlayers(state.num_players);
-                updateSnackbar('Joined session successfully!', 'success', true);
+                showSnackbar('Joined session successfully!');
             } catch (error) {
                 if (!active) return;
-                const notice: HomeNotice = { message: errorMessage(error), severity: 'error' };
-                navigate('/', { state: notice });
+                showSnackbar(errorMessage(error), 'error');
+                navigate('/');
             }
         };
 
@@ -95,7 +83,7 @@ function SessionPage() {
             socket.off('players_changed', onPlayersChanged);
             socket.off('connect', join);
         };
-    }, [socket, sessionId, navigate]);
+    }, [socket, sessionId, navigate, showSnackbar]);
 
     // The server creates the token and broadcasts token_added to everyone, including us.
     async function addToken(monsterIndex: string, x: number, y: number) {
@@ -123,7 +111,7 @@ function SessionPage() {
         setTokens(prev => prev.filter(t => t.id !== id));
         try {
             await request(socket, 'remove_token', { token_id: id });
-            updateSnackbar('Monster removed.', 'success', true);
+            showSnackbar('Monster removed.');
         } catch (error) {
             showError(error);
         }
@@ -137,8 +125,8 @@ function SessionPage() {
                 // Leave the page regardless; the server also drops us when the socket disconnects.
             }
         }
-        const notice: HomeNotice = { message: 'You have left the session.', severity: 'success' };
-        navigate('/', { state: notice });
+        showSnackbar('You have left the session.');
+        navigate('/');
     }
 
     return (
@@ -156,13 +144,6 @@ function SessionPage() {
                 sessionId={sessionId}
                 sessionTitle={sessionTitle}
                 numPlayers={numPlayers}
-            />
-
-            <SessionSnackbar
-                open={snackbarOpen}
-                message={snackbarMessage}
-                severity={snackbarSeverity}
-                onClose={() => setSnackbarOpen(false)}
             />
         </div>
     );

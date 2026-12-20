@@ -40,7 +40,7 @@
   user-select: none;
 }
 
-.header-leave-btn, .header-signin-btn {
+.header-leave-btn {
   background: #bb1e1eff;
   color: #fff;
   font-weight: 600;
@@ -53,11 +53,5 @@
   transition: background 0.18s;
 }
 .header-leave-btn:hover {
-  background: #7a1010;
-}
-.header-signin-btn {
-  background: #bc0f0f;
-}
-.header-signin-btn:hover {
   background: #7a1010;
 }

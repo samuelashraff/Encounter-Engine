@@ -1,40 +1,3 @@
-/* Vertical divider styles */
-.boardarea-divider {
-  height: 100% !important;
-  margin: 0 !important;
-  border-color: #fff !important;
-  align-self: center;
-}
-
-/* Export Game button styles */
-.boardarea-export-btn {
-  background: #bb1e1eff;
-  color: #fff;
-  font-weight: 600;
-  border: none;
-  border-radius: 0.5rem;
-  padding: 0.6rem 1.5rem;
-  font-size: 1.1rem;
-  cursor: pointer;
-  text-transform: none;
-  margin-bottom: 0.5rem;
-  transition: background 0.18s;
-}
-.boardarea-export-btn:hover {
-  background: #7a1010;
-}
-
-/* Export / Import controls container (top-right overlay) */
-.export-import-controls {
-  position: absolute;
-  top: 1.25rem;
-  right: 1.25rem;
-  z-index: 60; /* above canvas */
-  display: flex;
-  gap: 0.5rem;
-  align-items: center;
-}
-
 /* SessionInfoPanel top-centered overlay */
 .sessioninfo-top {
   position: absolute;
@@ -247,8 +210,7 @@
   /* allow icons inside to size relative to this button using --icon-scale */
   --icon-scale: 0.55; /* fraction of button height */
 }
-.monster-toolbox-button img,
-.monster-toolbox-icon {
+.monster-toolbox-button img {
   height: calc(var(--icon-scale) * 100%);
   width: auto;
   object-fit: contain;

@@ -3,9 +3,9 @@ import { TextField, Button } from '@mui/material';
 import '../styles/SessionForm.css';
 
 interface JoinSessionFormProps {
-  inputSessionId: string;
-  setInputSessionId: (id: string) => void;
-  handleJoinSession: (e: React.FormEvent) => void;
+    inputSessionId: string;
+    setInputSessionId: (id: string) => void;
+    handleJoinSession: (e: React.FormEvent) => void;
 }
 
 
@@ -24,16 +24,7 @@ export default function JoinSessionForm({
                     fullWidth
                     value={inputSessionId}
                     onChange={e => setInputSessionId(e.target.value)}
-                    InputLabelProps={{ style: { color: '#fff' } }}
-                    InputProps={{ style: { color: '#fff' } }}
-                    sx={{
-                        mb: 2,
-                        '& .MuiOutlinedInput-root': {
-                            '& fieldset': { borderColor: '#bb1e1eff' },
-                            '&:hover fieldset': { borderColor: '#bb1e1eff' },
-                            '&.Mui-focused fieldset': { borderColor: '#bb1e1eff' },
-                        },
-                    }}
+                    sx={{ mb: 2 }}
                 />
                 <Button
                     type="submit"
@@ -41,7 +32,7 @@ export default function JoinSessionForm({
                     fullWidth
                     className="sessionform-join-btn"
                 >
-          Join
+                    Join
                 </Button>
             </form>
         </div>
