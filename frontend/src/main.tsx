@@ -1,17 +1,24 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
+import { ThemeProvider } from '@mui/material/styles'
 import './index.css'
 import App from './App.tsx'
-import { SocketProvider } from './context/SocketContext'
+import { theme } from './theme'
+import { SnackbarProvider } from './context/SnackbarProvider'
+import { SocketProvider } from './context/SocketProvider'
 
 
 createRoot(document.getElementById('root')!).render(
     <StrictMode>
         <BrowserRouter>
-            <SocketProvider>
-                <App />
-            </SocketProvider>
+            <ThemeProvider theme={theme}>
+                <SnackbarProvider>
+                    <SocketProvider>
+                        <App />
+                    </SocketProvider>
+                </SnackbarProvider>
+            </ThemeProvider>
         </BrowserRouter>
     </StrictMode>,
 )

@@ -7,7 +7,7 @@ interface SessionSignUpFormProps {
     inputSessionId: string;
     setInputSessionId: (id: string) => void;
     handleJoinSession: (e: React.FormEvent) => void;
-    handleCreateSession: (sessionTitle: string, numPlayers: number) => void;
+    handleCreateSession: (sessionTitle: string) => void;
 }
 
 export default function SessionSignUpForm({
@@ -30,8 +30,6 @@ export default function SessionSignUpForm({
                     p: 4,
                     minWidth: 600,
                     display: 'flex',
-                    bgcolor: '#272020ff',
-                    color: '#fff',
                 }}
             >
                 <JoinSessionForm
@@ -39,9 +37,8 @@ export default function SessionSignUpForm({
                     setInputSessionId={setInputSessionId}
                     handleJoinSession={handleJoinSession}
                 />
-                <Divider orientation="vertical" flexItem sx={{ mx: 3, borderColor: '#fff' }} />
+                <Divider orientation="vertical" flexItem sx={{ mx: 3, borderColor: 'common.white' }} />
                 <CreateSessionForm onCreate={handleCreateSession} />
-                
             </Paper>
         </Box>
     );

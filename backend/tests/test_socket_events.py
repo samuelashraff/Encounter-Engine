@@ -1,0 +1,171 @@
+"""End-to-end tests: real Socket.IO clients against the app, backed by fake Redis."""
+import asyncio
+import re
+
+from store import SessionStore
+from tests.helpers import GOBLIN
+
+
+async def test_create_and_join_share_session_state(new_player):
+    dm = await new_player()
+    session_id = await dm.create("Goblin ambush")
+
+    player = await new_player()
+    state = await player.join(session_id)
+
+    assert state["session"] == {"id": session_id, "title": "Goblin ambush", "cols": 40, "rows": 30}
+    assert state["tokens"] == []
+    assert state["num_players"] == 2
+    assert await dm.wait_for("players_changed") == {"num_players": 2}
+
+
+async def test_joining_your_own_session_again_is_harmless(new_player):
+    dm = await new_player()
+    session_id = await dm.create()
+    # The session page re-joins after create; that must not double-count the player.
+    assert (await dm.join(session_id))["num_players"] == 1
+
+
+async def test_joining_unknown_or_malformed_sessions_fails(new_player):
+    player = await new_player()
+    assert await player.call("join_session", {"session_id": "00000000"}) == {
+        "ok": False, "error": "Session not found."}
+    malformed = await player.call("join_session", {"session_id": "../../etc"})
+    assert malformed["ok"] is False
+    assert "session_id" in malformed["error"]
+
+
+async def test_sockets_outside_a_session_cannot_change_it(new_player):
+    """#17: the session comes from the server's record of who joined, not the message."""
+    dm = await new_player()
+    session_id = await dm.create()
+    token = await dm.add_goblin(0.5, 0.5)
+
+    outsider = await new_player()
+    for event, payload in [
+        ("add_token", {"monster_index": "goblin", "x": 0.1, "y": 0.1}),
+        ("move_token", {"token_id": token["id"], "x": 0.1, "y": 0.1}),
+        ("remove_token", {"token_id": token["id"]}),
+    ]:
+        assert await outsider.call(event, payload) == {"ok": False, "error": "Join a session first."}
+
+    # Naming the session in the message (the old protocol) doesn't work either.
+    old_style = await outsider.call("add_token", {
+        "session_id": session_id, "monster_index": "goblin", "x": 0.1, "y": 0.1})
+    assert old_style["ok"] is False
+
+    state = await (await new_player()).join(session_id)
+    assert [(t["id"], t["x"], t["y"]) for t in state["tokens"]] == [(token["id"], 0.5, 0.5)]
+    assert dm.received("token_moved") == [] and dm.received("token_removed") == []
+
+
+async def test_invalid_token_requests_are_rejected(new_player):
+    dm = await new_player()
+    await dm.create()
+
+    for payload in [
+        {"monster_index": "goblin", "x": -1, "y": 3},                 # negative position
+        {"monster_index": "goblin", "x": float("nan"), "y": 0.5},     # not a real number
+        {"monster_index": "goblin"},                                  # missing position
+        {"monster_index": "not-a-monster", "x": 0.5, "y": 0.5},       # unknown monster
+        {"monster_index": "goblin", "x": 0.5, "y": 0.5,               # client-supplied data
+         "monster": {"name": "Anything", "image": ".evil.example/x.png"}},
+    ]:
+        ack = await dm.call("add_token", payload)
+        assert ack["ok"] is False, payload
+
+    assert dm.received("token_added") == []
+
+
+async def test_token_lifecycle_uses_server_side_monster_data(new_player):
+    dm = await new_player()
+    session_id = await dm.create()
+    player = await new_player()
+    await player.join(session_id)
+
+    token = await dm.add_goblin(0.25, 0.75)
+    assert re.fullmatch(r"[0-9a-f]{12}", token["id"])
+    assert token == {"id": token["id"], "kind": "monster", "monster": GOBLIN, "x": 0.25, "y": 0.75}
+    assert await player.wait_for("token_added") == token
+
+    assert (await dm.call("move_token", {"token_id": token["id"], "x": 0.5, "y": 0.6}))["ok"]
+    assert await player.wait_for("token_moved") == {"token_id": token["id"], "x": 0.5, "y": 0.6}
+
+    assert (await dm.call("remove_token", {"token_id": token["id"]}))["ok"]
+    assert await player.wait_for("token_removed") == {"token_id": token["id"]}
+
+    # Moving a removed token fails and doesn't bring it back.
+    assert await dm.call("move_token", {"token_id": token["id"], "x": 0.1, "y": 0.1}) == {
+        "ok": False, "error": "That token no longer exists."}
+    assert (await (await new_player()).join(session_id))["tokens"] == []
+
+
+async def test_removing_an_already_removed_token_is_harmless(new_player):
+    dm = await new_player()
+    session_id = await dm.create()
+    player = await new_player()
+    await player.join(session_id)
+    token = await dm.add_goblin()
+
+    acks = await asyncio.gather(
+        dm.call("remove_token", {"token_id": token["id"]}),
+        player.call("remove_token", {"token_id": token["id"]}),
+    )
+    assert all(ack["ok"] for ack in acks)
+    await asyncio.sleep(0.1)
+    assert len(dm.received("token_removed")) == 1
+
+
+async def test_simultaneous_moves_are_all_saved(new_player, redis):
+    """#19: two players moving different tokens at once must not overwrite each other."""
+    dm = await new_player()
+    session_id = await dm.create()
+    player = await new_player()
+    await player.join(session_id)
+    first, second = await dm.add_goblin(0, 0), await dm.add_goblin(0, 0)
+
+    store = SessionStore(redis)
+    for step in range(1, 21):
+        position = step / 20
+        acks = await asyncio.gather(
+            dm.call("move_token", {"token_id": first["id"], "x": position, "y": position}),
+            player.call("move_token", {"token_id": second["id"], "x": position, "y": position}),
+        )
+        assert all(ack["ok"] for ack in acks)
+        saved = {t["id"]: (t["x"], t["y"]) for t in await store.list_tokens(session_id)}
+        assert saved == {first["id"]: (position, position), second["id"]: (position, position)}
+
+
+async def test_leaving_updates_the_count_and_revokes_access(new_player):
+    dm = await new_player()
+    session_id = await dm.create()
+    player = await new_player()
+    await player.join(session_id)
+
+    assert await player.call("leave_session") == {"ok": True}
+    assert await dm.wait_for("players_changed", count=2) == {"num_players": 1}
+    assert await player.call("add_token", {"monster_index": "goblin", "x": 0.5, "y": 0.5}) == {
+        "ok": False, "error": "Join a session first."}
+
+
+async def test_disconnecting_counts_as_leaving(new_player):
+    dm = await new_player()
+    session_id = await dm.create()
+    player = await new_player()
+    await player.join(session_id)
+
+    await player.sio.disconnect()
+    assert await dm.wait_for("players_changed", count=2) == {"num_players": 1}
+
+
+async def test_positions_must_be_on_the_sessions_board(new_player):
+    """Positions are grid squares; the default board is 40 x 30, edges included."""
+    dm = await new_player()
+    await dm.create()
+
+    corner = await dm.add_goblin(40, 30)
+    assert (corner["x"], corner["y"]) == (40, 30)
+
+    off_board = {"ok": False, "error": "That position is off the board."}
+    assert await dm.call("add_token", {"monster_index": "goblin", "x": 40.5, "y": 1}) == off_board
+    assert await dm.call("move_token", {"token_id": corner["id"], "x": 1, "y": 30.5}) == off_board

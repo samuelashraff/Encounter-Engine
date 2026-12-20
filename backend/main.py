@@ -1,62 +1,70 @@
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+
 import socketio
 from fastapi import FastAPI
-import uvicorn
 from fastapi.middleware.cors import CORSMiddleware
-import httpx
+from fastapi.responses import JSONResponse
 from redis import asyncio as aioredis
+from redis.exceptions import RedisError
+
+import config
 from handlers import register_handlers
-from os import getenv
-from dotenv import load_dotenv
+from monsters import MonsterCatalog
+from store import SessionStore
 
-sio = socketio.AsyncServer(async_mode='asgi', cors_allowed_origins='*')
-app = FastAPI()
-socket_app = socketio.ASGIApp(sio, other_asgi_app=app)
-redis = None
+logger = logging.getLogger("uvicorn.error")
 
-load_dotenv()
 
-@app.on_event("startup")
-async def startup_event():
-    global redis
-    redis = await aioredis.from_url(getenv("REDIS_URL", "redis://redis:6379"), decode_responses=True)
-    register_handlers(sio, redis)
+def create_app(redis=None, catalog: MonsterCatalog | None = None):
+    """Build the ASGI app (FastAPI wrapped in Socket.IO). Tests pass a fake Redis and catalog."""
+    owns_redis = redis is None
+    if redis is None:
+        redis = aioredis.from_url(config.REDIS_URL, decode_responses=True)
+    if catalog is None:
+        catalog = MonsterCatalog(redis)
 
-@app.on_event("shutdown")
-async def shutdown_event():
-    global redis
-    if redis:
-        await redis.close()
+    sio = socketio.AsyncServer(async_mode='asgi', cors_allowed_origins=config.ALLOWED_ORIGINS)
+    store = SessionStore(redis, ttl_seconds=config.SESSION_TTL_SECONDS)
+    register_handlers(sio, store, catalog)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        # No sockets survive a restart, so any recorded presence is stale. Clients rejoin as they
+        # reconnect. Don't fail startup if Redis isn't up yet (compose may start us first).
+        try:
+            await store.clear_presence()
+        except RedisError as exc:
+            logger.warning("Could not clear stale presence at startup: %s", exc)
 
-@app.get("/monsters")
-async def get_monsters():
-    async with httpx.AsyncClient() as client:
-        # Get the list of monsters
-        resp = await client.get("https://www.dnd5eapi.co/api/2014/monsters")
-        data = resp.json()
-        results = data.get("results", [])
+        # Load the monster catalog in the background so startup isn't blocked on the D&D API.
+        loader = None if catalog.ready else asyncio.create_task(catalog.load_until_ready())
+        yield
+        if loader is not None:
+            loader.cancel()
+        if owns_redis:
+            await redis.aclose()
 
-        if not results:
-            return []
-        
-        # Limit for demo, remove or adjust as needed
-        results = results[:20]
-        monsters = []
-        for monster in results:
-            detail_url = f"https://www.dnd5eapi.co{monster['url']}"
-            detail_resp = await client.get(detail_url)
-            detail = detail_resp.json()
-            monsters.append({
-                "index": detail.get("index"),
-                "name": detail.get("name"),
-                "image": detail.get("image", None),
-                "health": detail.get("hit_points"),
-            })
-        return monsters
+    app = FastAPI(lifespan=lifespan)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=config.ALLOWED_ORIGINS,
+        allow_methods=["GET"],
+        allow_headers=["*"],
+    )
+
+    @app.get("/monsters")
+    async def get_monsters():
+        if not catalog.ready:
+            return JSONResponse(
+                {"detail": "Monster catalog is still loading"},
+                status_code=503,
+                headers={"Retry-After": "2"},
+            )
+        return catalog.monsters
+
+    return socketio.ASGIApp(sio, other_asgi_app=app)
+
+
+socket_app = create_app()

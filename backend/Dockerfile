@@ -11,4 +11,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy the rest of your backend source code into the container's /app directory.
 COPY . .
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+EXPOSE 8000
+
+# socket_app wraps the FastAPI app with Socket.IO; main:app would serve plain HTTP only.
+# docker-compose overrides this command to add --reload for development.
+CMD ["uvicorn", "main:socket_app", "--host", "0.0.0.0", "--port", "8000"]

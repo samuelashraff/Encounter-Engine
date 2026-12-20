@@ -1,43 +1,34 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef } from 'react';
 import CombatGrid from './CombatGrid';
 import '../styles/BoardArea.css';
 import SessionInfoPanel from './SessionInfoPanel';
 import MonsterToolbox from './MonsterToolbox';
-import type { Monster as MonsterType } from '../types/monster';
+import type { BoardSize, Token } from '../types/events';
 import TrashcanBox from './TrashcanBox';
 
 interface BoardAreaProps {
-    canvasMonsters?: Array<{ id: string; monster: MonsterType; x: number; y: number }>;
-    onAddCanvasMonster?: (monster: MonsterType, x: number, y: number) => void;
+    board: BoardSize | null;
+    tokens: Token[];
+    onAddToken: (monsterIndex: string, x: number, y: number) => void;
+    onMoveToken: (id: string, x: number, y: number) => void;
+    onRemoveToken: (id: string) => void;
     sessionId?: string;
     sessionTitle: string;
     numPlayers?: number;
-    onMoveCanvasMonster?: (id: string, x: number, y: number) => void;
-    onDeleteCanvasMonster?: (id: string) => void;
 }
 
-export default function BoardArea({ canvasMonsters, onAddCanvasMonster, sessionId, sessionTitle, numPlayers, onMoveCanvasMonster, onDeleteCanvasMonster }: BoardAreaProps) {
+export default function BoardArea({ board, tokens, onAddToken, onMoveToken, onRemoveToken, sessionId, sessionTitle, numPlayers }: BoardAreaProps) {
 
     const trashRef = useRef<HTMLDivElement>(null);
-    const [trashBounds, setTrashBounds] = useState<{ x: number; y: number; width: number; height: number }>();
 
-    useEffect(() => {
-        if (!trashRef.current) return;
-
-        const rect = trashRef.current.getBoundingClientRect();
-        setTrashBounds({ x: rect.left, y: rect.top, width: rect.width, height: rect.height });
-
-        // Update bounds on resize
-        const handleResize = () => {
-            const rect = trashRef.current?.getBoundingClientRect();
-            if (rect) setTrashBounds({ x: rect.left, y: rect.top, width: rect.width, height: rect.height });
-        };
-        window.addEventListener('resize', handleResize);
-        return () => window.removeEventListener('resize', handleResize);
-    }, []);
+    // Measured at drop time, so it's right even if the layout shifted since the page loaded.
+    function isOverTrash(clientX: number, clientY: number): boolean {
+        const rect = trashRef.current?.getBoundingClientRect();
+        return !!rect && clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom;
+    }
 
     return (
-        <div className="boardarea-root"> 
+        <div className="boardarea-root">
             <div className="sessioninfo-top">
                 <SessionInfoPanel
                     sessionId={sessionId}
@@ -48,17 +39,16 @@ export default function BoardArea({ canvasMonsters, onAddCanvasMonster, sessionI
             </div>
             <MonsterToolbox />
             <div className="canvas-area">
-                <CombatGrid 
-                    canvasMonsters={canvasMonsters}
-                    onPlaceMonster={(m, nx, ny) => {
-                        onAddCanvasMonster?.(m, nx, ny);
-                    }}
-                    onMoveMonster={(id, nx, ny) => {
-                        onMoveCanvasMonster?.(id, nx, ny);
-                    }}
-                    onDeleteMonster={onDeleteCanvasMonster}
-                    trashBounds={trashBounds}
-                />
+                {board && (
+                    <CombatGrid
+                        board={board}
+                        tokens={tokens}
+                        onPlaceMonster={onAddToken}
+                        onMoveToken={onMoveToken}
+                        onRemoveToken={onRemoveToken}
+                        isOverTrash={isOverTrash}
+                    />
+                )}
             </div>
         </div>
     );

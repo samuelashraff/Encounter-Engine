@@ -1,51 +1,40 @@
-import React, { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Box, Modal, Backdrop } from '@mui/material';
 import Header from '../components/Header';
 import SessionSignUpForm from '../components/SessionSignUpForm';
-import { useSocket } from '../context/SocketContext';
-import type { AlertColor } from '@mui/material/Alert';
-import SessionSnackbar from '../components/SessionSnackbar';
+import { useSocket } from '../context/useSocket';
+import { useSnackbar } from '../context/useSnackbar';
+import { errorMessage, request } from '../utils/socketRequest';
+
+/** Accepts a bare session code or a pasted link like http://host/session/ab12cd34. */
+function sessionCodeFrom(input: string): string {
+    const trimmed = input.trim();
+    const fromLink = trimmed.match(/\/session\/([^/?#]+)/);
+    return (fromLink ? fromLink[1] : trimmed).toLowerCase();
+}
 
 function HomePage() {
     const { socket } = useSocket();
+    const showSnackbar = useSnackbar();
     const navigate = useNavigate();
 
     const [inputSessionId, setInputSessionId] = useState('');
-    const [snackbarOpen, setSnackbarOpen] = useState(false);
-    const [snackbarMessage, setSnackbarMessage] = useState('');
-    const [snackbarSeverity, setSnackbarSeverity] = useState<AlertColor>('success');
 
-    function updateSnackbar(message: string, severity: AlertColor, snackBarOpen: boolean): void {
-        setSnackbarMessage(message);
-        setSnackbarSeverity(severity);
-        setSnackbarOpen(snackBarOpen);
-    }
-
-    function handleJoinSession(e: React.FormEvent) {
+    // The session page joins (and sends us back here with an error if the code is wrong).
+    function handleJoinSession(e: FormEvent) {
         e.preventDefault();
-        if (socket && inputSessionId.trim()) {
-            socket.emit('join_session', { session_id: inputSessionId.trim() });
-            
-            // Listen for session_joined event to navigate
-            const onSessionJoined = () => {
-                socket.off('session_joined', onSessionJoined);
-                const sessionId = inputSessionId.trim();
-                navigate(`/session/${sessionId}`);
-            };
-            socket.once('session_joined', onSessionJoined);
-        }
+        const code = sessionCodeFrom(inputSessionId);
+        if (code) navigate(`/session/${code}`);
     }
 
-    function handleCreateSession(title: string, numPlayers: number) {
-        if (socket) {
-            // Listen for session_created event to navigate
-            const onSessionCreated = (data: any) => {
-                socket.off('session_created', onSessionCreated);
-                navigate(`/session/${data.session_id}`);
-            };
-            socket.once('session_created', onSessionCreated);
-            socket.emit('create_session', { title, num_players: numPlayers });
+    async function handleCreateSession(title: string) {
+        if (!socket) return;
+        try {
+            const { session } = await request(socket, 'create_session', { title });
+            navigate(`/session/${session.id}`);
+        } catch (error) {
+            showSnackbar(errorMessage(error), 'error');
         }
     }
 
@@ -59,7 +48,7 @@ function HomePage() {
                 slotProps={{
                     backdrop: {
                         timeout: 500,
-                        sx: { backgroundColor: '#000000b3' }
+                        sx: { backgroundColor: 'rgba(0, 0, 0, 0.7)' }
                     }
                 }}
             >
@@ -77,13 +66,6 @@ function HomePage() {
                     />
                 </Box>
             </Modal>
-
-            <SessionSnackbar
-                open={snackbarOpen}
-                message={snackbarMessage}
-                severity={snackbarSeverity}
-                onClose={() => setSnackbarOpen(false)}
-            />
         </div>
     );
 }

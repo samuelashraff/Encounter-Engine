@@ -1,0 +1,75 @@
+"""Shared test data and helpers."""
+import asyncio
+import uuid
+
+import httpx
+import socketio
+
+# Monsters as the D&D 5e GraphQL API returns them.
+RAW_MONSTERS = [
+    {"index": "goblin", "name": "Goblin", "image": "/api/images/monsters/goblin.png",
+     "hit_points": 7, "type": "humanoid", "challenge_rating": 0.25},
+    {"index": "aboleth", "name": "Aboleth", "image": None,
+     "hit_points": 135, "type": "aberration", "challenge_rating": 10},
+]
+
+GOBLIN = {"index": "goblin", "name": "Goblin", "image": "/api/images/monsters/goblin.png",
+          "hp": 7, "type": "humanoid", "cr": 0.25}
+
+
+def client_factory(handler):
+    """Make MonsterCatalog's HTTP client answer from `handler` instead of the network."""
+    def factory(**kwargs):
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler), **kwargs)
+    return factory
+
+
+class Player:
+    """A Socket.IO client (one browser tab) that records every broadcast it receives.
+
+    Tabs created with the same player_id behave like the same browser: same player.
+    """
+
+    def __init__(self, player_id: str | None = None):
+        self.player_id = player_id or str(uuid.uuid4())
+        self.sio = socketio.AsyncClient(reconnection=False)
+        self.events: list[tuple[str, object]] = []
+
+        @self.sio.on("*")
+        async def record(event, data=None):
+            self.events.append((event, data))
+
+    async def connect(self, url: str):
+        await self.sio.connect(url, transports=["websocket"], auth={"player_id": self.player_id})
+
+    async def call(self, event: str, data: dict | None = None) -> dict:
+        """Emit an event and return the server's acknowledgement."""
+        return await self.sio.call(event, data if data is not None else {}, timeout=5)
+
+    def received(self, event: str) -> list:
+        return [data for name, data in self.events if name == event]
+
+    async def wait_for(self, event: str, count: int = 1, timeout: float = 2):
+        """Wait until `event` has arrived `count` times and return the last payload."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while len(self.received(event)) < count:
+            if loop.time() > deadline:
+                raise AssertionError(f"expected {count}x {event!r}, got {self.events}")
+            await asyncio.sleep(0.01)
+        return self.received(event)[count - 1]
+
+    async def create(self, title: str = "Goblin ambush") -> str:
+        ack = await self.call("create_session", {"title": title})
+        assert ack["ok"], ack
+        return ack["session"]["id"]
+
+    async def join(self, session_id: str) -> dict:
+        ack = await self.call("join_session", {"session_id": session_id})
+        assert ack["ok"], ack
+        return ack
+
+    async def add_goblin(self, x: float = 0.5, y: float = 0.5) -> dict:
+        ack = await self.call("add_token", {"monster_index": "goblin", "x": x, "y": y})
+        assert ack["ok"], ack
+        return ack["token"]

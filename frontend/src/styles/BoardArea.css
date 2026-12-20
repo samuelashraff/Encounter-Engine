@@ -1,40 +1,3 @@
-/* Vertical divider styles */
-.boardarea-divider {
-  height: 100% !important;
-  margin: 0 !important;
-  border-color: #fff !important;
-  align-self: center;
-}
-
-/* Export Game button styles */
-.boardarea-export-btn {
-  background: #bb1e1eff;
-  color: #fff;
-  font-weight: 600;
-  border: none;
-  border-radius: 0.5rem;
-  padding: 0.6rem 1.5rem;
-  font-size: 1.1rem;
-  cursor: pointer;
-  text-transform: none;
-  margin-bottom: 0.5rem;
-  transition: background 0.18s;
-}
-.boardarea-export-btn:hover {
-  background: #7a1010;
-}
-
-/* Export / Import controls container (top-right overlay) */
-.export-import-controls {
-  position: absolute;
-  top: 1.25rem;
-  right: 1.25rem;
-  z-index: 60; /* above canvas */
-  display: flex;
-  gap: 0.5rem;
-  align-items: center;
-}
-
 /* SessionInfoPanel top-centered overlay */
 .sessioninfo-top {
   position: absolute;
@@ -104,8 +67,10 @@
   position: relative; /* allow absolute-positioned overlays */
 }
 
+/* The board fills the whole area under the header; overlays float above it. */
 .canvas-area {
-  height: 100%;
+  position: absolute;
+  inset: 0;
 }
 
 /* Monster toolbox positioning and popup */
@@ -155,21 +120,31 @@
   margin-bottom: 0.5rem;
 }
 
-.monster-toolbox-loading {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  height: 100%;
-  font-size: 1rem;
-  font-weight: bold;
-  color: #333;
+.monster-toolbox-search {
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 0.5rem;
+  padding: 0.45rem 0.6rem;
+  border-radius: 6px;
+  border: 1px solid #bb1e1e;
+  background: rgba(255,255,255,0.06);
+  color: #fff;
+  font-size: 0.95rem;
+}
+.monster-toolbox-search:focus { outline: 2px solid #bb1e1e; outline-offset: 0; }
+
+.monster-toolbox-status {
+  padding: 1.5rem 0.5rem;
+  font-size: 0.95rem;
+  color: #cfd8dc;
   text-align: center;
 }
 
 .monster-toolbox-list {
   overflow-y: auto;
   display: flex;
-  height: 100%;
+  flex: 1;
+  min-height: 0;
   flex-direction: column;
   gap: 0.4rem;
   padding-right: 0.25rem;
@@ -184,8 +159,10 @@
   border: none;
   color: #fff;
   text-align: left;
-  cursor: pointer;
+  cursor: grab;
+  flex-shrink: 0;
 }
+.monster-toolbox-item:active { cursor: grabbing; }
 .monster-toolbox-item:hover { background: rgba(255,255,255,0.03); }
 .monster-toolbox-avatar {
   width: 36px;
@@ -205,7 +182,23 @@
 }
 
 
+.monster-toolbox-avatar-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  background: #3a1414;
+  border-color: #bb1e1e;
+  font-weight: 800;
+  font-size: 0.85rem;
+}
+.monster-toolbox-text { display: flex; flex-direction: column; min-width: 0; }
 .monster-toolbox-name { font-weight: 700; }
+.monster-toolbox-meta {
+  font-size: 0.75rem;
+  color: #b0b8bc;
+  text-transform: capitalize;
+}
 
 @media (max-width: 720px) {
   .monster-toolbox-popup { width: 260px; height: 360px; left: 52px; }
@@ -217,8 +210,7 @@
   /* allow icons inside to size relative to this button using --icon-scale */
   --icon-scale: 0.55; /* fraction of button height */
 }
-.monster-toolbox-button img,
-.monster-toolbox-icon {
+.monster-toolbox-button img {
   height: calc(var(--icon-scale) * 100%);
   width: auto;
   object-fit: contain;

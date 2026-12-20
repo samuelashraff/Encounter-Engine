@@ -1,189 +1,191 @@
-import uuid
-import json
+"""Socket.IO event handlers.
+
+Every client -> server event replies through a Socket.IO acknowledgement:
+    {"ok": True, ...data}  or  {"ok": False, "error": "message"}
+
+Each socket's state lives server-side (sio.save_session): the player_id it connected with
+and, once it creates or joins one, its session_id. The session is never taken from the
+message, so sockets can only touch their own session.
+
+Players are identified by the player_id their browser keeps, not by socket, so reloading the
+page (a new socket) is the same player, and two tabs count as one player.
+
+Server -> room broadcasts: token_added, token_moved, token_removed, players_changed.
+"""
+import functools
+import logging
+
+from pydantic import ValidationError
+from socketio.exceptions import ConnectionRefusedError
+
+from models import (AddToken, ConnectAuth, CreateSession, JoinSession, LeaveSession, MoveToken,
+                    RemoveToken)
+from monsters import MonsterCatalog
+from store import SessionStore
+
+logger = logging.getLogger("uvicorn.error")
 
 
-def register_handlers(sio, redis):
+class RequestError(Exception):
+    """Raised inside a handler to reply {"ok": False, "error": message}."""
+
+
+def ok(**data) -> dict:
+    return {"ok": True, **data}
+
+
+def parse(model, data):
+    try:
+        return model.model_validate(data if data is not None else {})
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        field = ".".join(str(part) for part in first["loc"]) or "request"
+        raise RequestError(f"Invalid {field}: {first['msg']}") from None
+
+
+def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
     """Register all socket event handlers with the sio instance."""
 
-    @sio.event
-    async def connect(session_id, environ):
-        print(f"Client connected: {session_id}")
+    def event(name):
+        """Register a handler that replies via ack and turns errors into {"ok": False}."""
+        def decorate(handler):
+            @functools.wraps(handler)
+            async def wrapper(sid, data=None):
+                try:
+                    return await handler(sid, data)
+                except RequestError as exc:
+                    return {"ok": False, "error": str(exc)}
+                except Exception:
+                    logger.exception("Error handling %s", name)
+                    return {"ok": False, "error": "Something went wrong on the server."}
+            sio.on(name, wrapper)
+            return handler
+        return decorate
 
-    @sio.event
-    async def create_session(session_id, data=None):
-        """Handles creation of a new session. Generates a unique session ID, initializes a grid,
-        stores the session and user in Redis, and emits a 'session_created' event to the client."""
-        title = None
-        num_players = None
-        if isinstance(data, dict):
-            title = data.get("title")
-            num_players = data.get("num_players")
+    async def current_session_id(sid) -> str | None:
+        return (await sio.get_session(sid)).get("session_id")
 
-        new_session_id = str(uuid.uuid4())[:8]
-        # store grid and metadata in hash, initialize canvas_monsters to empty list
-        mapping = {"canvas_monsters": json.dumps([])}
-        if title is not None:
-            mapping["title"] = title
-        if num_players is not None:
-            mapping["num_players"] = str(num_players)
-        await redis.hset(f"session:{new_session_id}", mapping=mapping)
-        await redis.sadd(f"session:{new_session_id}:users", session_id)
-        await sio.enter_room(session_id, new_session_id)
-        await sio.emit('session_created', {"session_id": new_session_id, "title": title, "num_players": num_players}, to=session_id)
-        print(f"Session created: {new_session_id} by {session_id}")
+    async def require_session(sid) -> dict:
+        """The session this socket has joined; raises if it hasn't joined one (or it expired)."""
+        state = await sio.get_session(sid)
+        session_id = state.get("session_id")
+        if session_id is None:
+            raise RequestError("Join a session first.")
+        session = await store.get_session(session_id)
+        if session is None:  # it expired
+            await sio.save_session(sid, {"player_id": state["player_id"]})
+            raise RequestError("This session no longer exists.")
+        return session
 
-    @sio.event
-    async def join_session(session_id, data):
-        """Allows a client to join an existing session. Adds the user to the session's user set in Redis,
-        retrieves the grid, and emits a 'session_joined' event to the client. Emits an error if the session does not exist."""
-        join_session_id = data.get("session_id")
-        if await redis.exists(f"session:{join_session_id}"):
-            await redis.sadd(f"session:{join_session_id}:users", session_id)
-            await sio.enter_room(session_id, join_session_id)
-            canvas_monsters_json = await redis.hget(f"session:{join_session_id}", "canvas_monsters")
-            canvas_monsters = json.loads(canvas_monsters_json) if canvas_monsters_json else []
-            title = await redis.hget(f"session:{join_session_id}", "title")
-            num_players = await redis.scard(f"session:{join_session_id}:users")
-            await sio.emit('session_joined', {
-                "session_id": join_session_id,
-                "canvas_monsters": canvas_monsters,
-                "title": title,
-                "num_players": num_players
-            }, to=session_id)
-            print(f"User {session_id} joined session {join_session_id}")
+    def require_on_board(session: dict, x: float, y: float) -> None:
+        if x > session["cols"] or y > session["rows"]:
+            raise RequestError("That position is off the board.")
 
-            # Broadcast updated player count to all other clients in the room
-            await sio.emit('update_num_players', {
-                "num_players": num_players
-            }, room=join_session_id, skip_sid=session_id)
-        else:
-            await sio.emit('error', {"message": "Session not found."}, to=session_id)
+    async def broadcast_player_count(session_id: str, count: int, skip_sid=None):
+        await sio.emit("players_changed", {"num_players": count}, room=session_id, skip_sid=skip_sid)
 
-    @sio.event
-    async def canvas_monster_added(session_id, data):
-        """Client notifies server it added a canvas monster."""
-        # expected data: { session_id, id, monster, x, y }
-        session = data.get("session_id")
-        entry = {k: data.get(k) for k in ("id", "monster", "x", "y")}
-        if not session or not entry.get("id") or not entry.get("monster"):
-            await sio.emit('error', {"message": "Invalid canvas_monster_added payload"}, to=session_id)
+    async def enter(sid, session_id: str):
+        state = await sio.get_session(sid)
+        count = await store.add_presence(session_id, state["player_id"])
+        await sio.enter_room(sid, session_id)
+        await sio.save_session(sid, {**state, "session_id": session_id})
+        await broadcast_player_count(session_id, count, skip_sid=sid)
+
+    async def leave_current(sid):
+        state = await sio.get_session(sid)
+        session_id = state.get("session_id")
+        if session_id is None:
             return
-        if not await redis.exists(f"session:{session}"):
-            await sio.emit('error', {"message": "Session not found."}, to=session_id)
-            return
+        await sio.save_session(sid, {"player_id": state["player_id"]})
+        await sio.leave_room(sid, session_id)
+        remaining = await store.remove_presence(session_id, state["player_id"])
+        if remaining > 0:
+            await broadcast_player_count(session_id, remaining)
 
-        # load current list, append if not duplicate, save
-        cm_json = await redis.hget(f"session:{session}", "canvas_monsters")
-        cm_list = json.loads(cm_json) if cm_json else []
-        if any(c.get("id") == entry["id"] for c in cm_list):
-            # ignore duplicates
-            return
-        cm_list.append(entry)
-        await redis.hset(f"session:{session}", "canvas_monsters", json.dumps(cm_list))
+    async def session_state(session_id: str) -> dict:
+        return {
+            "session": await store.get_session(session_id),
+            "tokens": await store.list_tokens(session_id),
+            "num_players": await store.player_count(session_id),
+        }
 
-        # broadcast to room
-        await sio.emit('canvas_monster_added', entry, room=session)
+    # --- connection -----------------------------------------------------------------------
 
     @sio.event
-    async def canvas_monster_moved(session_id, data):
-        """Client notifies server it moved a monster."""
-        # expected data: { session_id, id, x, y }
-        session = data.get("session_id")
-        mid = data.get("id")
-        nx = data.get("x")
-        ny = data.get("y")
-        if not session or not mid:
-            await sio.emit('error', {"message": "Invalid canvas_monster_moved payload"}, to=session_id)
-            return
-        if not await redis.exists(f"session:{session}"):
-            await sio.emit('error', {"message": "Session not found."}, to=session_id)
-            return
-
-        cm_json = await redis.hget(f"session:{session}", "canvas_monsters")
-        cm_list = json.loads(cm_json) if cm_json else []
-        updated = False
-        for c in cm_list:
-            if c.get("id") == mid:
-                c["x"] = nx
-                c["y"] = ny
-                updated = True
-                break
-        if updated:
-            await redis.hset(f"session:{session}", "canvas_monsters", json.dumps(cm_list))
-            await sio.emit('canvas_monster_moved', {"id": mid, "x": nx, "y": ny}, room=session)
-        else:
-            # monster not found; optionally inform the client or ignore
-            await sio.emit('error', {"message": "Monster id not found."}, to=session_id)
-
-    @sio.event
-    async def canvas_monster_deleted(session_id, data):
-        """Client notifies server it deleted a monster."""
-        session = data.get("session_id")
-        mid = data.get("id")
-        if not session or not mid:
-            await sio.emit('error', {"message": "Invalid canvas_monster_deleted payload"}, to=session_id)
-            return
-        if not await redis.exists(f"session:{session}"):
-            await sio.emit('error', {"message": "Session not found."}, to=session_id)
-            return
-
-        cm_json = await redis.hget(f"session:{session}", "canvas_monsters")
-        cm_list = json.loads(cm_json) if cm_json else []
-        cm_list = [c for c in cm_list if c.get("id") != mid]
-        await redis.hset(f"session:{session}", "canvas_monsters", json.dumps(cm_list))
-
-        await sio.emit('canvas_monster_deleted', {"id": mid}, room=session)
-        print(f"Canvas monster deleted in session {session}: {mid}")
-
-    @sio.event
-    async def disconnect(sid):
-        """Handles client disconnection. Removes the user from all session user sets in Redis.
-        If a session has no users left, deletes the session data from Redis."""
-        print(f"Client disconnected: {sid}")
+    async def connect(sid, environ, auth=None):
         try:
-            # Iterate through all session user sets
-            async for key in redis.scan_iter("session:*:users"):
-                if await redis.sismember(key, sid):
-                    await redis.srem(key, sid)
-
-                    # Extract session_id from key (e.g., "session:abc123:users" -> "abc123")
-                    session_id = key.split(":")[1]
-
-                    # Count remaining players
-                    remaining_players = await redis.scard(key)
-
-                    if remaining_players > 0:
-                        # Broadcast updated count to remaining players
-                        await sio.emit('update_num_players', {
-                            "num_players": remaining_players
-                        }, room=session_id)
-                    else:
-                        # Delete the session entirely if no players remain
-                        await redis.delete(f"session:{session_id}")
-                        await redis.delete(key)
-                        print(f"Cleaned up empty session: {session_id}")
-
-        except Exception as e:
-            print(f"Error in disconnect handler: {e}")
+            player_id = ConnectAuth.model_validate(auth or {}).player_id
+        except ValidationError:
+            raise ConnectionRefusedError("A valid player_id is required to connect.") from None
+        await sio.save_session(sid, {"player_id": player_id})
 
     @sio.event
-    async def leave_session(session_id, data):
-        """Handles client leaving a session."""
-        leave_session_id = data.get("session_id")
-        if await redis.exists(f"session:{leave_session_id}"):
-            # Remove user from session
-            await redis.srem(f"session:{leave_session_id}:users", session_id)
-            await sio.leave_room(session_id, leave_session_id)
+    async def disconnect(sid, reason=None):
+        await leave_current(sid)
 
-            # Check remaining players
-            remaining_players = await redis.scard(f"session:{leave_session_id}:users")
-            if remaining_players > 0:
-                # Broadcast updated player count to remaining clients
-                await sio.emit('update_num_players', {
-                    "num_players": remaining_players
-                }, room=leave_session_id)
-            else:
-                # Delete session if no players remain
-                await redis.delete(f"session:{leave_session_id}")
-            
-            await sio.emit('leave_confirmed', to=session_id)
+    # --- sessions -------------------------------------------------------------------------
+
+    @event("create_session")
+    async def create_session(sid, data):
+        request = parse(CreateSession, data)
+        await leave_current(sid)
+        session = await store.create_session(request.title)
+        await enter(sid, session["id"])
+        return ok(session=session)
+
+    @event("join_session")
+    async def join_session(sid, data):
+        request = parse(JoinSession, data)
+        if await current_session_id(sid) != request.session_id:
+            if not await store.session_exists(request.session_id):
+                raise RequestError("Session not found.")
+            await leave_current(sid)
+            await enter(sid, request.session_id)
+        return ok(**await session_state(request.session_id))
+
+    @event("leave_session")
+    async def leave_session(sid, data):
+        parse(LeaveSession, data)
+        await leave_current(sid)
+        return ok()
+
+    # --- tokens ---------------------------------------------------------------------------
+
+    @event("add_token")
+    async def add_token(sid, data):
+        request = parse(AddToken, data)
+        session = await require_session(sid)
+        session_id = session["id"]
+        require_on_board(session, request.x, request.y)
+        if not catalog.ready:
+            raise RequestError("Monsters are still loading, try again in a moment.")
+        monster = catalog.get(request.monster_index)
+        if monster is None:
+            raise RequestError("Unknown monster.")
+
+        token = {"id": store.new_token_id(), "kind": "monster", "monster": monster}
+        await store.add_token(session_id, token, request.x, request.y)
+        placed = {**token, "x": request.x, "y": request.y}
+        await sio.emit("token_added", placed, room=session_id)
+        return ok(token=placed)
+
+    @event("move_token")
+    async def move_token(sid, data):
+        request = parse(MoveToken, data)
+        session = await require_session(sid)
+        session_id = session["id"]
+        require_on_board(session, request.x, request.y)
+        if not await store.move_token(session_id, request.token_id, request.x, request.y):
+            raise RequestError("That token no longer exists.")
+        await sio.emit("token_moved", {"token_id": request.token_id, "x": request.x, "y": request.y},
+                       room=session_id)
+        return ok()
+
+    @event("remove_token")
+    async def remove_token(sid, data):
+        request = parse(RemoveToken, data)
+        session_id = (await require_session(sid))["id"]
+        # Removing a token someone else already removed is fine; only broadcast real removals.
+        if await store.remove_token(session_id, request.token_id):
+            await sio.emit("token_removed", {"token_id": request.token_id}, room=session_id)
+        return ok()
