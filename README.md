@@ -17,6 +17,16 @@ docker compose up --build
 
 Then open http://localhost:5173.
 
+## Checks
+
+GitHub Actions runs these on pull requests and on pushes to `master`, only for the part of the app
+that changed (`.github/workflows/`). To run them yourself:
+
+```bash
+cd frontend && npm run lint && npm run build     # frontend
+cd backend && python -m pytest                    # backend (see backend/README.md for setup)
+```
+
 ## Configuration
 
 Defaults work out of the box for `localhost`. To change them, copy `.env.example` to `.env`
