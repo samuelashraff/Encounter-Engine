@@ -11,11 +11,31 @@ logger = logging.getLogger("uvicorn.error")
 
 GRAPHQL_URL = "https://www.dnd5eapi.co/graphql/2014"
 # One request returns every monster (334 in the 2014 SRD) with the fields we need.
-QUERY = "{ monsters(limit: 1000) { index name image hit_points type challenge_rating } }"
-CACHE_KEY = "catalog:monsters"
+QUERY = "{ monsters(limit: 1000) { index name image hit_points type challenge_rating size } }"
+# Bump the version whenever the stored fields change, so an old cached catalog isn't served.
+CACHE_KEY = "catalog:monsters:v2"
 CACHE_TTL_SECONDS = 7 * 24 * 60 * 60
 FETCH_TIMEOUT_SECONDS = 15
 RETRY_DELAYS_SECONDS = (2, 5, 15, 30, 60)  # then keep retrying every 60s
+
+# D&D creature sizes. The API spells them "Large" etc.; we store them lowercase.
+SIZES = ("tiny", "small", "medium", "large", "huge", "gargantuan")
+
+
+# How many squares wide (and tall) each size covers on the grid. Tiny creatures can share a
+# square by the rules, but on our board they take one like Small and Medium ones.
+SQUARES_BY_SIZE = {"tiny": 1, "small": 1, "medium": 1, "large": 2, "huge": 3, "gargantuan": 4}
+
+
+def footprint_squares(monster: dict) -> int:
+    """The width (and height) of a monster's token, in squares. Tokens placed before sizes
+    existed have no size; they take one square."""
+    return SQUARES_BY_SIZE.get(monster.get("size"), 1)
+
+
+def _size(raw_size) -> str:
+    size = raw_size.lower() if isinstance(raw_size, str) else None
+    return size if size in SIZES else "medium"
 
 
 def _normalise(raw: dict) -> dict:
@@ -26,6 +46,7 @@ def _normalise(raw: dict) -> dict:
         "hp": raw.get("hit_points"),
         "type": raw.get("type"),
         "cr": raw.get("challenge_rating"),
+        "size": _size(raw.get("size")),
     }
 
 

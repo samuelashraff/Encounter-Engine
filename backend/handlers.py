@@ -12,15 +12,17 @@ page (a new socket) is the same player, and two tabs count as one player.
 
 Server -> room broadcasts: token_added, token_moved, token_removed, players_changed.
 """
+import asyncio
 import functools
 import logging
+import weakref
 
 from pydantic import ValidationError
 from socketio.exceptions import ConnectionRefusedError
 
 from models import (AddToken, ConnectAuth, CreateSession, JoinSession, LeaveSession, MoveToken,
                     RemoveToken)
-from monsters import MonsterCatalog
+from monsters import MonsterCatalog, footprint_squares
 from store import SessionStore
 
 logger = logging.getLogger("uvicorn.error")
@@ -43,8 +45,39 @@ def parse(model, data):
         raise RequestError(f"Invalid {field}: {first['msg']}") from None
 
 
+def overlaps(a: tuple[float, float, int], b: tuple[float, float, int]) -> bool:
+    """Whether two tokens, each (centre x, centre y, width in squares), cover a common square.
+    Tokens that only touch along an edge or at a corner don't overlap."""
+    (ax, ay, a_squares), (bx, by, b_squares) = a, b
+    reach = (a_squares + b_squares) / 2 - 1e-9  # tolerance for float rounding
+    return abs(ax - bx) < reach and abs(ay - by) < reach
+
+
+def require_free_space(tokens: list[dict], x: float, y: float, squares: int,
+                       ignore_id: str | None = None) -> None:
+    """Raise unless a token `squares` wide centred at (x, y) would overlap none of `tokens`
+    (other than the one with `ignore_id`, i.e. the token being moved)."""
+    for other in tokens:
+        if other["id"] != ignore_id and overlaps(
+                (x, y, squares), (other["x"], other["y"], footprint_squares(other["monster"]))):
+            raise RequestError("That space is already taken.")
+
+
 def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
     """Register all socket event handlers with the sio instance."""
+
+    # Placing or moving a token is "is that space free? -> put it there". One lock per session
+    # around both steps stops two players dropping onto the same squares at once from both
+    # succeeding. The lock lives in this process, which is fine because the app runs as a
+    # single process (see the Dockerfile); several workers would need a lock in Redis instead.
+    # A lock is dropped once no request holds it, so finished sessions don't pile up.
+    board_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
+
+    def board_lock(session_id: str) -> asyncio.Lock:
+        lock = board_locks.get(session_id)
+        if lock is None:
+            lock = board_locks[session_id] = asyncio.Lock()
+        return lock
 
     def event(name):
         """Register a handler that replies via ack and turns errors into {"ok": False}."""
@@ -164,7 +197,10 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
             raise RequestError("Unknown monster.")
 
         token = {"id": store.new_token_id(), "kind": "monster", "monster": monster}
-        await store.add_token(session_id, token, request.x, request.y)
+        async with board_lock(session_id):
+            require_free_space(await store.list_tokens(session_id), request.x, request.y,
+                               footprint_squares(monster))
+            await store.add_token(session_id, token, request.x, request.y)
         placed = {**token, "x": request.x, "y": request.y}
         await sio.emit("token_added", placed, room=session_id)
         return ok(token=placed)
@@ -175,8 +211,15 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
         session = await require_session(sid)
         session_id = session["id"]
         require_on_board(session, request.x, request.y)
-        if not await store.move_token(session_id, request.token_id, request.x, request.y):
-            raise RequestError("That token no longer exists.")
+        async with board_lock(session_id):
+            tokens = await store.list_tokens(session_id)
+            moving = next((t for t in tokens if t["id"] == request.token_id), None)
+            if moving is None:
+                raise RequestError("That token no longer exists.")
+            require_free_space(tokens, request.x, request.y, footprint_squares(moving["monster"]),
+                               ignore_id=moving["id"])
+            if not await store.move_token(session_id, request.token_id, request.x, request.y):
+                raise RequestError("That token no longer exists.")
         await sio.emit("token_moved", {"token_id": request.token_id, "x": request.x, "y": request.y},
                        room=session_id)
         return ok()

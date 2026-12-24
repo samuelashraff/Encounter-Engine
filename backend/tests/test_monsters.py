@@ -6,7 +6,7 @@ import pytest
 from redis.exceptions import ConnectionError as RedisConnectionError
 
 from monsters import CACHE_KEY, CACHE_TTL_SECONDS, MonsterCatalog
-from tests.helpers import RAW_MONSTERS, client_factory
+from tests.helpers import GOBLIN, RAW_MONSTERS, client_factory
 
 
 def api_ok(calls):
@@ -26,10 +26,8 @@ async def test_fetches_normalises_sorts_and_caches():
 
     assert len(calls) == 1
     assert [m["name"] for m in catalog.monsters] == ["Aboleth", "Goblin"]
-    assert catalog.get("goblin") == {
-        "index": "goblin", "name": "Goblin", "image": "/api/images/monsters/goblin.png",
-        "hp": 7, "type": "humanoid", "cr": 0.25,
-    }
+    assert catalog.get("goblin") == GOBLIN
+    assert catalog.get("aboleth")["size"] == "large"
     assert json.loads(await redis.get(CACHE_KEY)) == catalog.monsters
     assert 0 < await redis.ttl(CACHE_KEY) <= CACHE_TTL_SECONDS
 
@@ -43,6 +41,15 @@ async def test_cached_catalog_skips_the_api():
     assert await catalog.load()
     assert calls == []
     assert catalog.get("aboleth")["hp"] == 135
+
+
+@pytest.mark.parametrize("raw_size", [None, "", "Colossal", 3], ids=["missing", "empty", "unknown", "not-text"])
+async def test_missing_or_unknown_size_counts_as_medium(raw_size):
+    raw = {**RAW_MONSTERS[0], "size": raw_size}
+    catalog = MonsterCatalog(None, client_factory(
+        lambda request: httpx.Response(200, json={"data": {"monsters": [raw]}})))
+    assert await catalog.load()
+    assert catalog.get("goblin")["size"] == "medium"
 
 
 def _raise_connect_error(request):
