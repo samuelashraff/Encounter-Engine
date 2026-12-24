@@ -1,5 +1,14 @@
 import { createTheme } from '@mui/material/styles';
 
+/** The battle board's colours (drawn with Konva, so read from the theme object, not CSS). */
+interface BoardPalette {
+    main: string;
+    edge: string;
+    /** The grid lines between squares. */
+    grid: string;
+    token: string;
+}
+
 // Extra palette tokens. Like the built-in ones, each becomes a CSS variable
 // (e.g. palette.board.edge -> --mui-palette-board-edge) that the plain CSS files use.
 declare module '@mui/material/styles' {
@@ -8,10 +17,10 @@ declare module '@mui/material/styles' {
         raised: string;
     }
     interface Palette {
-        board: { main: string; edge: string; token: string };
+        board: BoardPalette;
     }
     interface PaletteOptions {
-        board?: { main: string; edge: string; token: string };
+        board?: BoardPalette;
     }
 }
 
@@ -35,7 +44,7 @@ export const theme = createTheme({
         background: { default: '#121215', paper: '#1b1b20', raised: '#26262d' },
         text: { primary: '#ececf1', secondary: '#a3a3ae' },
         divider: '#35353f',
-        board: { main: '#1f1d1a', edge: '#3d3930', token: '#2b2925' },
+        board: { main: '#1f1d1a', edge: '#3d3930', grid: 'rgba(255, 255, 255, 0.08)', token: '#2b2925' },
     },
     typography: {
         fontFamily: "'Inter', system-ui, sans-serif",

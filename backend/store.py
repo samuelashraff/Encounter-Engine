@@ -14,8 +14,10 @@ import json
 import secrets
 
 DEFAULT_TTL_SECONDS = 24 * 60 * 60
-DEFAULT_BOARD_COLS = 40
-DEFAULT_BOARD_ROWS = 30
+# New sessions' board, in grid squares (5 ft each in D&D terms): about one room or clearing,
+# small enough to see whole with readable tokens. Existing sessions keep their own size.
+DEFAULT_BOARD_COLS = 20
+DEFAULT_BOARD_ROWS = 15
 
 # KEYS: session. ARGV: title, cols, rows, ttl. Fails if the (randomly chosen) id is taken.
 CREATE_SESSION_LUA = """
