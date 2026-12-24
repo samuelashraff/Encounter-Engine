@@ -1,10 +1,10 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { CircularProgress } from '@mui/material';
 import SessionHeader from '../components/SessionHeader';
 import SessionUnavailable from '../components/SessionUnavailable';
 import MonsterPanel from '../components/MonsterPanel';
-import CombatGrid from '../components/CombatGrid';
+import CombatGrid, { type CombatGridHandle } from '../components/CombatGrid';
 import EmptyBoardHint from '../components/EmptyBoardHint';
 import RoleDialog from '../components/RoleDialog';
 import { useSocket } from '../context/useSocket';
@@ -51,6 +51,20 @@ function SessionPage() {
     // Who's who: this browser's role (null until chosen) and the whole cast, DM first.
     const [you, setYou] = useState<Member | null>(null);
     const [players, setPlayers] = useState<CastMember[]>([]);
+
+    // Which player owns which token (by member id), and whose players aren't connected.
+    const tokenByOwner = useMemo(
+        () => new Map(tokens.flatMap(t => t.kind === 'player' ? [[t.owner, t.id] as const] : [])),
+        [tokens],
+    );
+    const offlineOwners = useMemo(() => new Set(players.filter(p => !p.online).map(p => p.id)), [players]);
+    const grid = useRef<CombatGridHandle>(null);
+
+    /** Pan the board to a member's token (from the cast list, or your own badge). */
+    function findMember(memberId: string) {
+        const tokenId = tokenByOwner.get(memberId);
+        if (tokenId) grid.current?.focusToken(tokenId);
+    }
 
     function showError(error: unknown) {
         showSnackbar(errorMessage(error), 'error');
@@ -192,6 +206,8 @@ function SessionPage() {
                 numPlayers={numPlayers}
                 you={you}
                 players={players}
+                canFind={(memberId) => tokenByOwner.has(memberId)}
+                onFind={findMember}
                 // Leaving the page sends leave_session (see the effect's cleanup above).
                 onLeave={() => navigate('/')}
             />
@@ -200,8 +216,10 @@ function SessionPage() {
                 <main className="session-board">
                     {board ? (
                         <CombatGrid
+                            ref={grid}
                             board={board}
                             tokens={tokens}
+                            offlineOwners={offlineOwners}
                             onPlaceMonster={addToken}
                             onMoveToken={moveToken}
                             onRemoveToken={removeToken}

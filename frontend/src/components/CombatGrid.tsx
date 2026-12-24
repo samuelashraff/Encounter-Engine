@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type DragEvent as ReactDragEvent } from 'react';
-import type Konva from 'konva';
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type DragEvent as ReactDragEvent, type Ref } from 'react';
+import Konva from 'konva';
 import { IconButton, Tooltip } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import AddRounded from '@mui/icons-material/AddRounded';
@@ -8,7 +8,7 @@ import FitScreenRounded from '@mui/icons-material/FitScreenRounded';
 import RemoveRounded from '@mui/icons-material/RemoveRounded';
 import '../styles/CombatGrid.css';
 import type { BoardSize, Token, Zone } from '../types/events';
-import { Stage, Layer, Rect, Shape, Text } from 'react-konva';
+import { Stage, Layer, Rect, Shape, Text, Circle } from 'react-konva';
 import BoardToken from './BoardToken';
 import { useElementSize } from '../hooks/useElementSize';
 import { useSnackbar } from '../context/useSnackbar';
@@ -16,7 +16,7 @@ import { theme } from '../theme';
 import { MONSTER_DRAG_TYPE, draggedMonsterSquares } from '../utils/monster';
 import {
     BENCH, BENCH_LABEL_HEIGHT, CELL_SIZE, type Footprint, blockedReason, centreOf, clamp, landingAt,
-    toPixels,
+    toPixels, tokenPixels,
 } from '../utils/boardGeometry';
 
 const MIN_ZOOM = 0.25;
@@ -32,12 +32,54 @@ function clientPoint(evt: Event): { x: number; y: number } | null {
     return null;
 }
 
+/** What the rest of the page can ask the board to do. */
+export interface CombatGridHandle {
+    /** Pan to a token and briefly ring it, so people can find it (e.g. "where's my character?"). */
+    focusToken: (id: string) => void;
+}
+
 interface CombatGridProps {
     board: BoardSize;
     tokens: Token[];
+    /** Member ids of players who aren't connected: their tokens are drawn faded. */
+    offlineOwners: Set<string>;
     onPlaceMonster: (monsterIndex: string, x: number, y: number) => void;
     onMoveToken: (id: string, x: number, y: number, zone: Zone) => void;
     onRemoveToken: (id: string) => void;
+    ref?: Ref<CombatGridHandle>;
+}
+
+const prefersReducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** A ring that pulses out around a token once, to show where it is; then it's done. */
+function FindRing({ x, y, radius, onDone }: { x: number; y: number; radius: number; onDone: () => void }) {
+    const ringRef = useRef<Konva.Circle>(null);
+    useEffect(() => {
+        const ring = ringRef.current;
+        if (!ring) return;
+        if (prefersReducedMotion()) {
+            const timer = setTimeout(onDone, 1500); // just show it for a moment
+            return () => clearTimeout(timer);
+        }
+        const tween = new Konva.Tween({
+            node: ring, duration: 1.2, scaleX: 1.6, scaleY: 1.6, opacity: 0,
+            easing: Konva.Easings.EaseOut, onFinish: onDone,
+        });
+        tween.play();
+        return () => tween.destroy();
+    }, [onDone]);
+    return (
+        <Circle
+            ref={ringRef}
+            x={x}
+            y={y}
+            radius={radius}
+            stroke={theme.palette.primary.main}
+            strokeWidth={3}
+            strokeScaleEnabled={false}
+            listening={false}
+        />
+    );
 }
 
 /** The highlighted landing spot while dragging; `blocked` when the token can't go there. */
@@ -53,7 +95,7 @@ interface Target extends Footprint {
  * monster dragged in from the panel) the squares it would land on are highlighted, gold if it
  * can go there and red if not, and a drop zone for removing tokens appears.
  */
-export default function CombatGrid({ board, tokens, onPlaceMonster, onMoveToken, onRemoveToken }: CombatGridProps) {
+export default function CombatGrid({ board, tokens, offlineOwners, onPlaceMonster, onMoveToken, onRemoveToken, ref }: CombatGridProps) {
     const showSnackbar = useSnackbar();
     const containerRef = useRef<HTMLDivElement>(null);
     const stageRef = useRef<Konva.Stage>(null);
@@ -75,6 +117,27 @@ export default function CombatGrid({ board, tokens, onPlaceMonster, onMoveToken,
     const [draggingToken, setDraggingToken] = useState(false);
     const [overTrash, setOverTrash] = useState(false);
     const [target, setTarget] = useState<Target | null>(null);
+    // The token being pointed out by focusToken; `key` restarts the ring if asked again.
+    const [found, setFound] = useState<{ id: string; key: number } | null>(null);
+    // Stable, so the ring's animation isn't restarted every time the board re-renders.
+    const clearFound = useCallback(() => setFound(null), []);
+
+    useImperativeHandle(ref, () => ({
+        focusToken(id: string) {
+            const stage = stageRef.current;
+            const token = tokens.find((t) => t.id === id);
+            if (!stage || !token) return;
+            const centre = toPixels(token.zone, token.x, token.y);
+            const zoom = stage.scaleX();
+            const position = { x: width / 2 - centre.x * zoom, y: height / 2 - centre.y * zoom };
+            if (prefersReducedMotion()) {
+                stage.position(position);
+            } else {
+                stage.to({ ...position, duration: 0.35, easing: Konva.Easings.EaseInOut });
+            }
+            setFound({ id, key: Date.now() });
+        },
+    }), [tokens, width, height]);
 
     /** Highlight where a dragged token (or monster from the panel) would land. */
     function showTarget(footprint: Footprint | null, kind: Token['kind'] = 'monster', ignoreId?: string) {
@@ -210,6 +273,9 @@ export default function CombatGrid({ board, tokens, onPlaceMonster, onMoveToken,
     const drawOrder = [...tokens].sort((a, b) =>
         (a.kind === 'player' ? 1 : 0) - (b.kind === 'player' ? 1 : 0) || b.y - a.y);
 
+    const foundToken = found && tokens.find((t) => t.id === found.id);
+    const foundCentre = foundToken && toPixels(foundToken.zone, foundToken.x, foundToken.y);
+
     const targetCorner = target && toPixels(target.zone, target.col, target.row);
     const targetColour = target?.blocked ? theme.palette.error.light : theme.palette.primary.main;
 
@@ -291,11 +357,21 @@ export default function CombatGrid({ board, tokens, onPlaceMonster, onMoveToken,
                             key={token.id}
                             token={token}
                             board={board}
+                            dimmed={token.kind === 'player' && offlineOwners.has(token.owner)}
                             onDragStart={() => setDraggingToken(true)}
                             onDragMove={handleTokenDragMove}
                             onDragEnd={handleTokenDragEnd}
                         />
                     ))}
+                    {found && foundToken && foundCentre && (
+                        <FindRing
+                            key={found.key}
+                            x={foundCentre.x}
+                            y={foundCentre.y}
+                            radius={tokenPixels(foundToken) / 2 + 6}
+                            onDone={clearFound}
+                        />
+                    )}
                 </Layer>
             </Stage>
 

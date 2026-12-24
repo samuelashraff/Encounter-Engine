@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { Button, Popover } from '@mui/material';
+import { Button, IconButton, Popover, Tooltip } from '@mui/material';
 import AutoStoriesOutlined from '@mui/icons-material/AutoStoriesOutlined';
+import MyLocationRounded from '@mui/icons-material/MyLocationRounded';
 import PeopleAltOutlined from '@mui/icons-material/PeopleAltOutlined';
 import PersonOutlineRounded from '@mui/icons-material/PersonOutlineRounded';
 import type { CastMember, Member } from '../types/events';
@@ -11,10 +12,14 @@ interface CastButtonProps {
     numPlayers: number;
     players: CastMember[];
     you: Member | null;
+    /** Whether a member has a token to find. */
+    canFind: (memberId: string) => boolean;
+    /** Pan the board to a member's token. */
+    onFind: (memberId: string) => void;
 }
 
 /** "3 online" in the top bar; opens the list of who's in the session (DM first). */
-export default function CastButton({ numPlayers, players, you }: CastButtonProps) {
+export default function CastButton({ numPlayers, players, you, canFind, onFind }: CastButtonProps) {
     const [anchor, setAnchor] = useState<HTMLElement | null>(null);
     const stillChoosing = Math.max(0, numPlayers - players.filter((p) => p.online).length);
 
@@ -55,6 +60,21 @@ export default function CastButton({ numPlayers, players, you }: CastButtonProps
                                         {p.id === you?.id && <span className="cast-you"> (you)</span>}
                                     </span>
                                     {!p.online && <span className="cast-status">offline</span>}
+                                    {p.role === 'player' && canFind(p.id) && (
+                                        <Tooltip title="Find on the board">
+                                            <IconButton
+                                                size="small"
+                                                aria-label={`Find ${p.name} on the board`}
+                                                onClick={() => {
+                                                    setAnchor(null);
+                                                    onFind(p.id);
+                                                }}
+                                                sx={{ mr: -1 }}
+                                            >
+                                                <MyLocationRounded fontSize="small" />
+                                            </IconButton>
+                                        </Tooltip>
+                                    )}
                                 </li>
                             ))}
                         </ul>

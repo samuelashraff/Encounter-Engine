@@ -88,6 +88,8 @@ function PlayerFace({ name, size }: { name: string; size: number }) {
 interface BoardTokenProps {
     token: Token;
     board: BoardSize;
+    /** Drawn faded, e.g. because its player isn't connected right now. */
+    dimmed?: boolean;
     onDragStart: () => void;
     /** Where the token would land if dropped now. */
     onDragMove: (token: Token, footprint: Footprint, evt: Event) => void;
@@ -96,7 +98,7 @@ interface BoardTokenProps {
 }
 
 /** A token on the board or in the starting area. Drag it to move it; it snaps when dropped. */
-export default function BoardToken({ token, board, onDragStart, onDragMove, onDragEnd }: BoardTokenProps) {
+export default function BoardToken({ token, board, dimmed = false, onDragStart, onDragMove, onDragEnd }: BoardTokenProps) {
     const squares = tokenSquares(token);
     const size = tokenPixels(token);
     const position = toPixels(token.zone, token.x, token.y);
@@ -109,6 +111,7 @@ export default function BoardToken({ token, board, onDragStart, onDragMove, onDr
             y={position.y}
             offsetX={size / 2}
             offsetY={size / 2}
+            opacity={dimmed ? 0.45 : 1}
             draggable
             onDragStart={onDragStart}
             onDragMove={(e) => {

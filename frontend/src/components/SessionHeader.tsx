@@ -21,6 +21,10 @@ interface SessionHeaderProps {
     /** This browser's role, once chosen. */
     you: Member | null;
     players: CastMember[];
+    /** Whether a member has a token on the board (or in the starting area) to find. */
+    canFind: (memberId: string) => boolean;
+    /** Pan the board to a member's token. */
+    onFind: (memberId: string) => void;
     onLeave: () => void;
 }
 
@@ -28,7 +32,7 @@ interface SessionHeaderProps {
  * The session page's top bar: which session this is, who's here, inviting, and leaving.
  * Players join by typing the session code on the home page, so that's what we share.
  */
-export default function SessionHeader({ sessionId, title, numPlayers, you, players, onLeave }: SessionHeaderProps) {
+export default function SessionHeader({ sessionId, title, numPlayers, you, players, canFind, onFind, onLeave }: SessionHeaderProps) {
     const { connected } = useSocket();
     const copy = useCopyToClipboard();
     const compact = useMediaQuery(useTheme().breakpoints.down('md'));
@@ -40,15 +44,28 @@ export default function SessionHeader({ sessionId, title, numPlayers, you, playe
                 <span className="session-status-dot" aria-hidden="true" />
                 <span className="session-status-label">{connected ? 'Connected' : 'Connecting…'}</span>
             </span>
-            {you && (
-                <span className="session-you" title={you.role === 'dm' ? "You're the DM" : `You're playing ${you.name}`}>
-                    {you.role === 'dm'
-                        ? <AutoStoriesOutlined fontSize="small" aria-hidden="true" />
-                        : <PersonOutlineRounded fontSize="small" aria-hidden="true" />}
-                    <span className="session-you-label">{you.role === 'dm' ? 'DM' : you.name}</span>
+            {you?.role === 'dm' && (
+                <span className="session-you" title="You're the DM">
+                    <AutoStoriesOutlined fontSize="small" aria-hidden="true" />
+                    <span className="session-you-label">DM</span>
                 </span>
             )}
-            {numPlayers !== undefined && <CastButton numPlayers={numPlayers} players={players} you={you} />}
+            {you?.role === 'player' && (
+                // Your character's name; click it to find your token on the board.
+                <button
+                    type="button"
+                    className="session-you is-button"
+                    title={`You're playing ${you.name}. Click to find your token.`}
+                    onClick={() => onFind(you.id)}
+                    disabled={!canFind(you.id)}
+                >
+                    <PersonOutlineRounded fontSize="small" aria-hidden="true" />
+                    <span className="session-you-label">{you.name}</span>
+                </button>
+            )}
+            {numPlayers !== undefined && (
+                <CastButton numPlayers={numPlayers} players={players} you={you} canFind={canFind} onFind={onFind} />
+            )}
             {compact ? (
                 <Tooltip title="Copy session code">
                     <IconButton

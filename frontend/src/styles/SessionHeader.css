@@ -56,6 +56,25 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* A player's badge doubles as "find my token". */
+.session-you.is-button {
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.session-you.is-button:hover:not(:disabled) {
+  background: var(--mui-palette-background-raised);
+}
+.session-you.is-button:focus-visible {
+  outline: 2px solid var(--mui-palette-primary-main);
+  outline-offset: 2px;
+}
+.session-you.is-button:disabled {
+  cursor: default;
+}
 
 .session-status-dot {
   width: 8px;
