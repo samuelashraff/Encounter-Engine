@@ -1,0 +1,39 @@
+"""Who may do what with tokens, by role (roles are chosen on joining; see handlers.py).
+
+    DM       adds, moves and removes monsters; moves and removes any token
+    player   moves their own token, anywhere (on the board or in the starting area)
+
+Anyone who hasn't chosen a role yet can only watch, so until someone takes the DM role nobody
+can touch monsters. Each check raises a PermissionDeniedException (exceptions.py) if the action
+isn't allowed. The frontend mirrors these rules so the board only lets you drag what you may move
+(frontend/src/utils/permissions.ts); these checks are the ones that count.
+"""
+from exceptions import (NoRoleException, OnlyDmAddsMonstersException, OnlyDmMovesMonstersException,
+                    OnlyDmRemovesTokensException, OwnTokenOnlyException)
+
+
+def require_role(member: dict | None) -> dict:
+    """The member, if they've chosen a role."""
+    if member is None:
+        raise NoRoleException()
+    return member
+
+
+def require_can_add_monster(member: dict | None) -> None:
+    if require_role(member)["role"] != "dm":
+        raise OnlyDmAddsMonstersException()
+
+
+def require_can_move(member: dict | None, token: dict) -> None:
+    member = require_role(member)
+    if member["role"] == "dm":
+        return
+    if token["kind"] == "monster":
+        raise OnlyDmMovesMonstersException()
+    if token["owner"] != member["id"]:
+        raise OwnTokenOnlyException()
+
+
+def require_can_remove(member: dict | None) -> None:
+    if require_role(member)["role"] != "dm":
+        raise OnlyDmRemovesTokensException()

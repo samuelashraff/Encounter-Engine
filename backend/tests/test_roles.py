@@ -2,6 +2,7 @@
 player with a character name. The choice sticks to the player for the whole session."""
 import asyncio
 import json
+from tests.helpers import error
 
 
 async def choose(someone, role: str, name: str | None = None) -> dict:
@@ -27,7 +28,7 @@ async def test_first_to_choose_dm_gets_it_then_everyone_else_plays(new_player):
     ack = await choose(dm, "dm")
     assert ack["ok"] and ack["you"]["role"] == "dm" and ack["you"]["name"] is None
 
-    assert await choose(player, "dm") == {"ok": False, "error": "Someone else is already the DM."}
+    assert await choose(player, "dm") == error("dm_taken")
     ack = await choose(player, "player", "Thorin")
     assert ack["ok"] and ack["you"]["role"] == "player" and ack["you"]["name"] == "Thorin"
 
@@ -80,7 +81,7 @@ async def test_players_need_a_valid_character_name(new_player):
 
 async def test_choosing_needs_a_session(new_player):
     someone = await new_player()
-    assert await choose(someone, "dm") == {"ok": False, "error": "Join a session first."}
+    assert await choose(someone, "dm") == error("not_in_session")
 
 
 async def test_the_cast_shows_who_is_offline_and_never_reveals_player_ids(new_player):

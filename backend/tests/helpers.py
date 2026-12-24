@@ -17,6 +17,11 @@ GOBLIN = {"index": "goblin", "name": "Goblin", "image": "/api/images/monsters/go
           "hp": 7, "type": "humanoid", "cr": 0.25, "size": "small"}
 
 
+def error(code: str) -> dict:
+    """The reply to a request that failed with the given error code (see exceptions.py)."""
+    return {"ok": False, "error": {"code": code}}
+
+
 def client_factory(handler):
     """Make MonsterCatalog's HTTP client answer from `handler` instead of the network."""
     def factory(**kwargs):
@@ -63,6 +68,13 @@ class Player:
         ack = await self.call("create_session", {"title": title})
         assert ack["ok"], ack
         return ack["session"]["id"]
+
+    async def create_as_dm(self, title: str = "Goblin ambush") -> str:
+        """Create a session and take its DM role, which placing monsters needs."""
+        session_id = await self.create(title)
+        ack = await self.call("choose_role", {"role": "dm"})
+        assert ack["ok"], ack
+        return session_id
 
     async def join(self, session_id: str) -> dict:
         ack = await self.call("join_session", {"session_id": session_id})

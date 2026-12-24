@@ -4,7 +4,8 @@ import StartSessionCard from '../components/StartSessionCard';
 import RecentSessions from '../components/RecentSessions';
 import { useSocket } from '../context/useSocket';
 import { useSnackbar } from '../context/useSnackbar';
-import { errorMessage, request } from '../utils/socketRequest';
+import { request } from '../utils/socketRequest';
+import { errorMessage } from '../utils/errors';
 import { sessionCodeFrom } from '../utils/sessionLinks';
 import '../styles/HomePage.css';
 

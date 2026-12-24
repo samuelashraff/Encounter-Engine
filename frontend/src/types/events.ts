@@ -62,7 +62,27 @@ export interface PlayersState {
 }
 
 /** Every request is answered with an acknowledgement in this shape. */
-export type Ack<T = object> = ({ ok: true } & T) | { ok: false; error: string };
+/**
+ * Why the server refused a request. Must match the codes in backend/exceptions.py; the wording for
+ * each is in utils/errors.ts.
+ */
+export type ErrorCode =
+    | 'invalid_request'
+    | 'session_not_found' | 'session_expired' | 'not_in_session'
+    | 'dm_taken' | 'name_required'
+    | 'no_role' | 'only_dm_adds_monsters' | 'only_dm_moves_monsters' | 'own_token_only'
+    | 'only_dm_removes_tokens'
+    | 'off_board' | 'space_taken' | 'starting_area_players_only' | 'token_not_found'
+    | 'unknown_monster' | 'catalog_loading'
+    | 'internal_error';
+
+/** `detail` is extra information for developers (e.g. which field was invalid), not for users. */
+export interface ErrorPayload {
+    code: ErrorCode;
+    detail?: string;
+}
+
+export type Ack<T = object> = ({ ok: true } & T) | { ok: false; error: ErrorPayload };
 
 export interface SessionState extends PlayersState {
     session: SessionInfo;

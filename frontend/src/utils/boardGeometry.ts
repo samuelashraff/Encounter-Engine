@@ -1,13 +1,13 @@
 /**
  * Board geometry: the board and the starting area, where tokens land, and whether they may.
- * Mirrors backend/board.py (same rules, same messages); the server has the final say.
+ * Mirrors backend/board.py (same rules, same error codes); the server has the final say.
  *
  * Everything on the Konva stage is laid out in "board pixels": the combat board's top-left
  * corner is (0, 0), one grid square is CELL_SIZE. The starting area sits above the board,
  * left-aligned, with one square's gap between them. Token positions are in squares within
  * their zone and mark the token's centre.
  */
-import type { BoardSize, Token, Zone } from '../types/events';
+import type { BoardSize, ErrorCode, Token, Zone } from '../types/events';
 import { monsterSquares } from './monster';
 
 /** How big a grid square is at 100% zoom. */
@@ -93,12 +93,12 @@ export function landingAt(board: BoardSize, px: number, py: number, squares: num
 }
 
 /**
- * Why a token of `kind` can't land on `footprint`, or null if it can. `ignoreId` is the token
- * being moved (it never blocks itself). Same rules and messages as backend/board.py.
+ * Why a token of `kind` can't land on `footprint` (the same error code the server would send),
+ * or null if it can. `ignoreId` is the token being moved (it never blocks itself).
  */
-export function blockedReason(footprint: Footprint, kind: Token['kind'], tokens: Token[], ignoreId?: string): string | null {
+export function blockedReason(footprint: Footprint, kind: Token['kind'], tokens: Token[], ignoreId?: string): ErrorCode | null {
     if (footprint.zone === 'bench' && kind !== 'player') {
-        return 'Only player tokens can wait in the starting area.';
+        return 'starting_area_players_only';
     }
     const { x, y } = centreOf(footprint);
     const taken = tokens.some((token) => {
@@ -106,5 +106,5 @@ export function blockedReason(footprint: Footprint, kind: Token['kind'], tokens:
         const reach = (footprint.squares + tokenSquares(token)) / 2 - 1e-9;
         return Math.abs(x - token.x) < reach && Math.abs(y - token.y) < reach;
     });
-    return taken ? 'That space is already taken.' : null;
+    return taken ? 'space_taken' : null;
 }

@@ -7,7 +7,7 @@ import {
 import AutoStoriesOutlined from '@mui/icons-material/AutoStoriesOutlined';
 import PersonOutlineRounded from '@mui/icons-material/PersonOutlineRounded';
 import type { ChooseRolePayload, Role } from '../types/events';
-import { errorMessage } from '../utils/socketRequest';
+import { errorMessage } from '../utils/errors';
 import { getSavedCharacterName } from '../utils/characterName';
 import '../styles/RoleDialog.css';
 

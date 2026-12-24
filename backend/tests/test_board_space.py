@@ -6,8 +6,9 @@ import pytest
 from board import overlaps
 from monsters import footprint_squares
 from store import SessionStore
+from tests.helpers import error
 
-TAKEN = {"ok": False, "error": "That space is already taken."}
+TAKEN = error("space_taken")
 
 
 @pytest.mark.parametrize("a, b, expected", [
@@ -31,7 +32,7 @@ def test_tokens_from_before_sizes_take_one_square():
 
 async def test_cannot_place_on_an_occupied_square(new_player):
     dm = await new_player()
-    await dm.create()
+    await dm.create_as_dm()
     await dm.add_goblin(2.5, 2.5)
 
     assert await dm.call("add_token", {"monster_index": "goblin", "x": 2.5, "y": 2.5}) == TAKEN
@@ -41,7 +42,7 @@ async def test_cannot_place_on_an_occupied_square(new_player):
 
 async def test_large_creatures_block_all_their_squares(new_player):
     dm = await new_player()
-    await dm.create()
+    await dm.create_as_dm()
     # The Aboleth is Large: centred on a grid intersection, it covers the 2x2 squares around it.
     ack = await dm.call("add_token", {"monster_index": "aboleth", "x": 4, "y": 4})
     assert ack["ok"], ack
@@ -54,7 +55,7 @@ async def test_large_creatures_block_all_their_squares(new_player):
 
 async def test_cannot_move_onto_another_token(new_player, redis):
     dm = await new_player()
-    session_id = await dm.create()
+    session_id = await dm.create_as_dm()
     first = await dm.add_goblin(1.5, 1.5)
     second = await dm.add_goblin(5.5, 5.5)
 
@@ -81,13 +82,16 @@ async def test_simultaneous_drops_on_the_same_square_only_place_one(new_player, 
     monkeypatch.setattr(SessionStore, "list_tokens", slow_list_tokens)
 
     dm = await new_player()
-    session_id = await dm.create()
-    player = await new_player()
-    await player.join(session_id)
+    session_id = await dm.create_as_dm()
+    # Only the DM places monsters, so the simultaneous drops come from four of the DM's tabs.
+    tabs = [dm]
+    for _ in range(3):
+        tab = await new_player(dm.player_id)
+        await tab.join(session_id)
+        tabs.append(tab)
 
     acks = await asyncio.gather(*[
-        someone.call("add_token", {"monster_index": "goblin", "x": 7.5, "y": 7.5})
-        for someone in (dm, player, dm, player)
+        tab.call("add_token", {"monster_index": "goblin", "x": 7.5, "y": 7.5}) for tab in tabs
     ])
     assert sum(ack["ok"] for ack in acks) == 1
     assert [ack for ack in acks if not ack["ok"]] == [TAKEN] * 3

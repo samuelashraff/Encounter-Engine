@@ -10,13 +10,12 @@ import RoleDialog from '../components/RoleDialog';
 import { useSocket } from '../context/useSocket';
 import { useSnackbar } from '../context/useSnackbar';
 import type { BoardSize, CastMember, ChooseRolePayload, Member, ServerToClientEvents, Token, Zone } from '../types/events';
-import { errorMessage, request } from '../utils/socketRequest';
+import { request } from '../utils/socketRequest';
+import { errorMessage, isServerError } from '../utils/errors';
 import { forgetSession, rememberSession } from '../utils/recentSessions';
 import { saveCharacterName } from '../utils/characterName';
+import { isDm } from '../utils/permissions';
 import '../styles/SessionPage.css';
-
-// The server's reply for an unknown or expired session code (backend/handlers.py).
-const SESSION_NOT_FOUND = 'Session not found.';
 
 type JoinState =
     | { status: 'joining' }
@@ -107,7 +106,7 @@ function SessionPage() {
             } catch (error) {
                 if (!active) return;
                 const message = errorMessage(error);
-                if (message === SESSION_NOT_FOUND) {
+                if (isServerError(error, 'session_not_found')) {
                     forgetSession(sessionId);
                     setJoinState({ status: 'not-found' });
                 } else if (joined) {
@@ -212,13 +211,15 @@ function SessionPage() {
                 onLeave={() => navigate('/')}
             />
             <div className="session-body">
-                <MonsterPanel />
+                {/* Monsters are the DM's to place, so only the DM gets the panel. */}
+                {isDm(you) && <MonsterPanel />}
                 <main className="session-board">
                     {board ? (
                         <CombatGrid
                             ref={grid}
                             board={board}
                             tokens={tokens}
+                            you={you}
                             offlineOwners={offlineOwners}
                             onPlaceMonster={addToken}
                             onMoveToken={moveToken}
@@ -231,7 +232,7 @@ function SessionPage() {
                         </div>
                     )}
                     {/* Player tokens waiting in the starting area don't count: the board itself is empty. */}
-                    {board && !tokens.some(t => t.zone === 'board') && <EmptyBoardHint sessionId={sessionId} />}
+                    {board && !tokens.some(t => t.zone === 'board') && <EmptyBoardHint sessionId={sessionId} forDm={isDm(you)} />}
                 </main>
             </div>
             <RoleDialog

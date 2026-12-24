@@ -48,5 +48,17 @@ python -m pytest
 ## Socket events
 
 Every client → server event is answered through a Socket.IO acknowledgement,
-`{"ok": true, ...}` or `{"ok": false, "error": "..."}`. See `handlers.py` (server) and
+`{"ok": true, ...}` or `{"ok": false, "error": {"code": "...", "detail": "..."}}`. See `handlers.py` (server) and
 `frontend/src/types/events.ts` (client) for the full contract; the two must stay in sync.
+
+### Errors
+
+Handlers report failures by raising the exceptions in `exceptions.py` (one class per kind of failure,
+named `...Exception`, each with a stable `code`). The frontend turns codes into wording for the user
+in `frontend/src/utils/errors.ts`, so user-facing text never comes from the server. `detail` is
+optional extra information for developers, such as which field failed validation. Anything
+unexpected is logged and reported as `internal_error`.
+
+To add an error: add a class to `exceptions.py`, then add its code to `ErrorCode` in
+`frontend/src/types/events.ts` and its wording to `ERROR_MESSAGES`. TypeScript checks that every
+code has wording, and `tests/test_exceptions.py` checks that every backend code reaches the frontend.
