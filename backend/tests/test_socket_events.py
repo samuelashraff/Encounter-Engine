@@ -16,7 +16,7 @@ async def test_create_and_join_share_session_state(new_player):
     assert state["session"] == {"id": session_id, "title": "Goblin ambush", "cols": COLS, "rows": ROWS}
     assert state["tokens"] == []
     assert state["num_players"] == 2
-    assert await dm.wait_for("players_changed") == {"num_players": 2}
+    assert (await dm.wait_for("players_changed"))["num_players"] == 2
 
 
 async def test_joining_your_own_session_again_is_harmless(new_player):
@@ -144,7 +144,7 @@ async def test_leaving_updates_the_count_and_revokes_access(new_player):
     await player.join(session_id)
 
     assert await player.call("leave_session") == {"ok": True}
-    assert await dm.wait_for("players_changed", count=2) == {"num_players": 1}
+    assert (await dm.wait_for("players_changed", count=2))["num_players"] == 1
     assert await player.call("add_token", {"monster_index": "goblin", "x": 0.5, "y": 0.5}) == {
         "ok": False, "error": "Join a session first."}
 
@@ -156,7 +156,7 @@ async def test_disconnecting_counts_as_leaving(new_player):
     await player.join(session_id)
 
     await player.sio.disconnect()
-    assert await dm.wait_for("players_changed", count=2) == {"num_players": 1}
+    assert (await dm.wait_for("players_changed", count=2))["num_players"] == 1
 
 
 async def test_positions_must_be_on_the_sessions_board(new_player):

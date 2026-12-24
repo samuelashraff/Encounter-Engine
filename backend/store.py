@@ -1,7 +1,12 @@
 """All Redis access for sessions and tokens.
 
 Keys per session:
-    session:{id}            hash   title, cols, rows (board size in grid squares)
+    session:{id}            hash   title, cols, rows (board size in grid squares), and dm (the
+                                   player_id of its DM, once someone has taken that role)
+    session:{id}:members    hash   player_id -> JSON {id, role, name}: everyone who has chosen a
+                                   role. `id` is a public id for the players list; player_ids
+                                   are never sent to other clients (knowing one lets you act as
+                                   that player)
     session:{id}:presence   hash   player_id -> number of that player's open connections
     session:{id}:tokens     hash   token_id -> JSON {id, kind, monster}
     session:{id}:positions  hash   token_id -> JSON {x, y}
@@ -40,6 +45,25 @@ for i = 3, #KEYS do redis.call('EXPIRE', KEYS[i], ARGV[3]) end
 return 1
 """
 
+# KEYS: session, members, then every session key. ARGV: player_id, member JSON, role, ttl.
+# Join the cast. Atomic, so two people choosing DM at once can't both get it.
+# Returns 1 (joined), 0 (already a member: keep their earlier choice), -1 (the DM role is
+# taken) or -2 (the session has expired).
+CLAIM_ROLE_LUA = """
+if redis.call('EXISTS', KEYS[1]) == 0 then
+    return -2
+end
+if redis.call('HEXISTS', KEYS[2], ARGV[1]) == 1 then
+    return 0
+end
+if ARGV[3] == 'dm' and redis.call('HSETNX', KEYS[1], 'dm', ARGV[1]) == 0 then
+    return -1
+end
+redis.call('HSET', KEYS[2], ARGV[1], ARGV[2])
+for i = 3, #KEYS do redis.call('EXPIRE', KEYS[i], ARGV[4]) end
+return 1
+"""
+
 # KEYS: presence, then every session key. ARGV: player_id, ttl.
 # One of the player's connections left; they're gone once their last connection is.
 REMOVE_PRESENCE_LUA = """
@@ -55,6 +79,10 @@ def _session_key(session_id: str) -> str:
     return f"session:{session_id}"
 
 
+def _members_key(session_id: str) -> str:
+    return f"session:{session_id}:members"
+
+
 def _presence_key(session_id: str) -> str:
     return f"session:{session_id}:presence"
 
@@ -68,7 +96,7 @@ def _positions_key(session_id: str) -> str:
 
 
 def _all_keys(session_id: str) -> list[str]:
-    return [_session_key(session_id), _presence_key(session_id),
+    return [_session_key(session_id), _members_key(session_id), _presence_key(session_id),
             _tokens_key(session_id), _positions_key(session_id)]
 
 
@@ -79,6 +107,7 @@ class SessionStore:
         self._create_session = redis.register_script(CREATE_SESSION_LUA)
         self._move_token = redis.register_script(MOVE_TOKEN_LUA)
         self._remove_presence = redis.register_script(REMOVE_PRESENCE_LUA)
+        self._claim_role = redis.register_script(CLAIM_ROLE_LUA)
 
     def _refresh_expiry(self, pipe, session_id: str) -> None:
         """Queue an EXPIRE for every key of the session (a no-op for keys that don't exist)."""
@@ -110,6 +139,33 @@ class SessionStore:
 
     async def session_exists(self, session_id: str) -> bool:
         return bool(await self._redis.exists(_session_key(session_id)))
+
+    # --- members (who's the DM, who's playing whom) ----------------------------------------
+
+    async def claim_role(self, session_id: str, player_id: str, role: str,
+                         name: str | None) -> str:
+        """Add the player to the session's cast. Returns "joined", "already-member" (their
+        earlier choice stands), "dm-taken" or "expired"."""
+        member = {"id": secrets.token_hex(4), "role": role, "name": name}
+        keys = [_session_key(session_id), _members_key(session_id), *_all_keys(session_id)]
+        result = await self._claim_role(keys=keys, args=[player_id, json.dumps(member), role, self._ttl])
+        return {1: "joined", 0: "already-member", -1: "dm-taken", -2: "expired"}[result]
+
+    async def get_member(self, session_id: str, player_id: str) -> dict | None:
+        """The player's role in the session ({id, role, name}), or None if they haven't chosen."""
+        member = await self._redis.hget(_members_key(session_id), player_id)
+        return json.loads(member) if member else None
+
+    async def roster(self, session_id: str) -> list[dict]:
+        """Everyone who has chosen a role, with whether they're connected: the DM first, then
+        players by name. Safe to send to clients (no player_ids)."""
+        async with self._redis.pipeline(transaction=True) as pipe:
+            pipe.hgetall(_members_key(session_id))
+            pipe.hgetall(_presence_key(session_id))
+            members, presence = await pipe.execute()
+        entries = [{**json.loads(member), "online": player_id in presence}
+                   for player_id, member in members.items()]
+        return sorted(entries, key=lambda e: (e["role"] != "dm", (e["name"] or "").lower()))
 
     # --- presence -------------------------------------------------------------------------
 

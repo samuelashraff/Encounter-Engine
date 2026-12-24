@@ -1,5 +1,5 @@
 """Validated shapes of the messages clients send. Anything else is rejected before it reaches Redis."""
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -32,6 +32,12 @@ class JoinSession(Request):
 
 class LeaveSession(Request):
     pass
+
+
+class ChooseRole(Request):
+    """Join the session's cast: as its DM (one per session) or as a player with a character."""
+    role: Literal["dm", "player"]
+    name: Annotated[str, Field(min_length=1, max_length=30)] | None = None  # the character's
 
 
 class AddToken(Request):

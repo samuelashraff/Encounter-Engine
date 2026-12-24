@@ -1,0 +1,18 @@
+/* The text inside each role choice (the buttons themselves are styled with sx). */
+.role-dialog-text {
+  margin: 0;
+  color: var(--mui-palette-text-secondary);
+}
+
+.role-option-text {
+  display: flex;
+  flex-direction: column;
+}
+.role-option-title {
+  font-weight: 600;
+  color: var(--mui-palette-text-primary);
+}
+.role-option-hint {
+  font-size: 0.8125rem;
+  color: var(--mui-palette-text-secondary);
+}

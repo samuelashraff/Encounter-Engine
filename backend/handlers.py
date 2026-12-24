@@ -10,7 +10,12 @@ message, so sockets can only touch their own session.
 Players are identified by the player_id their browser keeps, not by socket, so reloading the
 page (a new socket) is the same player, and two tabs count as one player.
 
-Server -> room broadcasts: token_added, token_moved, token_removed, players_changed.
+Roles: after joining, each person chooses to be the session's DM (only one; first come, first
+served) or a player with a character name. Whoever creates a session is not automatically its
+DM. The choice is kept per player for the whole session.
+
+Server -> room broadcasts: token_added, token_moved, token_removed, players_changed (the player
+count and the cast: who's the DM, who plays whom, and who is connected).
 """
 import asyncio
 import functools
@@ -20,8 +25,8 @@ import weakref
 from pydantic import ValidationError
 from socketio.exceptions import ConnectionRefusedError
 
-from models import (AddToken, ConnectAuth, CreateSession, JoinSession, LeaveSession, MoveToken,
-                    RemoveToken)
+from models import (AddToken, ChooseRole, ConnectAuth, CreateSession, JoinSession, LeaveSession,
+                    MoveToken, RemoveToken)
 from monsters import MonsterCatalog, footprint_squares
 from store import SessionStore
 
@@ -114,15 +119,20 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
         if x > session["cols"] or y > session["rows"]:
             raise RequestError("That position is off the board.")
 
-    async def broadcast_player_count(session_id: str, count: int, skip_sid=None):
-        await sio.emit("players_changed", {"num_players": count}, room=session_id, skip_sid=skip_sid)
+    async def players_state(session_id: str) -> dict:
+        return {"num_players": await store.player_count(session_id),
+                "players": await store.roster(session_id)}
+
+    async def broadcast_players(session_id: str, skip_sid=None):
+        await sio.emit("players_changed", await players_state(session_id),
+                       room=session_id, skip_sid=skip_sid)
 
     async def enter(sid, session_id: str):
         state = await sio.get_session(sid)
-        count = await store.add_presence(session_id, state["player_id"])
+        await store.add_presence(session_id, state["player_id"])
         await sio.enter_room(sid, session_id)
         await sio.save_session(sid, {**state, "session_id": session_id})
-        await broadcast_player_count(session_id, count, skip_sid=sid)
+        await broadcast_players(session_id, skip_sid=sid)
 
     async def leave_current(sid):
         state = await sio.get_session(sid)
@@ -133,13 +143,15 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
         await sio.leave_room(sid, session_id)
         remaining = await store.remove_presence(session_id, state["player_id"])
         if remaining > 0:
-            await broadcast_player_count(session_id, remaining)
+            await broadcast_players(session_id)
 
-    async def session_state(session_id: str) -> dict:
+    async def session_state(session_id: str, player_id: str) -> dict:
         return {
             "session": await store.get_session(session_id),
             "tokens": await store.list_tokens(session_id),
-            "num_players": await store.player_count(session_id),
+            **await players_state(session_id),
+            # This player's role ({id, role, name}), or None until they choose one.
+            "you": await store.get_member(session_id, player_id),
         }
 
     # --- connection -----------------------------------------------------------------------
@@ -174,13 +186,33 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
                 raise RequestError("Session not found.")
             await leave_current(sid)
             await enter(sid, request.session_id)
-        return ok(**await session_state(request.session_id))
+        player_id = (await sio.get_session(sid))["player_id"]
+        return ok(**await session_state(request.session_id, player_id))
 
     @event("leave_session")
     async def leave_session(sid, data):
         parse(LeaveSession, data)
         await leave_current(sid)
         return ok()
+
+    @event("choose_role")
+    async def choose_role(sid, data):
+        request = parse(ChooseRole, data)
+        session_id = (await require_session(sid))["id"]
+        if request.role == "player" and not request.name:
+            raise RequestError("Enter your character's name.")
+        player_id = (await sio.get_session(sid))["player_id"]
+
+        result = await store.claim_role(session_id, player_id, request.role,
+                                        request.name if request.role == "player" else None)
+        if result == "dm-taken":
+            raise RequestError("Someone else is already the DM.")
+        if result == "expired":
+            raise RequestError("This session no longer exists.")
+        if result == "joined":
+            await broadcast_players(session_id)
+        # "already-member" (e.g. they chose in another tab): their earlier choice stands.
+        return ok(you=await store.get_member(session_id, player_id))
 
     # --- tokens ---------------------------------------------------------------------------
 

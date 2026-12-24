@@ -26,8 +26,7 @@
   background: var(--mui-palette-background-raised);
 }
 
-.session-status,
-.session-players {
+.session-status {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -35,8 +34,27 @@
   color: var(--mui-palette-text-secondary);
   white-space: nowrap;
 }
-.session-players {
+
+/* Who you are in this session: "DM" or your character's name. */
+.session-you {
+  max-width: 160px;
+  display: flex;
+  align-items: center;
   gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--mui-palette-divider);
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.session-you svg {
+  flex: none;
+  color: var(--mui-palette-primary-main);
+}
+.session-you-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .session-status-dot {
