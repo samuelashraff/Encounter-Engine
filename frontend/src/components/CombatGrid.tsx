@@ -73,8 +73,8 @@ function MonsterToken({ token, board, onDragEnd }: MonsterTokenProps) {
                         x={TOKEN_SIZE / 2}
                         y={TOKEN_SIZE / 2}
                         radius={TOKEN_SIZE / 2 - 2}
-                        fill="#3a1414"
-                        stroke={theme.palette.primary.main}
+                        fill={theme.palette.board.token}
+                        stroke={theme.palette.error.light} // red marks a monster
                         strokeWidth={3}
                     />
                     <Text
@@ -85,7 +85,7 @@ function MonsterToken({ token, board, onDragEnd }: MonsterTokenProps) {
                         verticalAlign="middle"
                         fontSize={22}
                         fontStyle="bold"
-                        fill={theme.palette.common.white}
+                        fill={theme.palette.text.primary}
                     />
                 </>
             )}
@@ -167,8 +167,8 @@ export default function CombatGrid({ board, tokens, onPlaceMonster, onMoveToken,
                     <Rect
                         width={boardWidth}
                         height={boardHeight}
-                        fill="rgba(255,255,255,0.04)"
-                        stroke="rgba(255,255,255,0.25)"
+                        fill={theme.palette.board.main}
+                        stroke={theme.palette.board.edge}
                         strokeWidth={2}
                         listening={false}
                     />

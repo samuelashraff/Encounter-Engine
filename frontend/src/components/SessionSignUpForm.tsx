@@ -37,7 +37,7 @@ export default function SessionSignUpForm({
                     setInputSessionId={setInputSessionId}
                     handleJoinSession={handleJoinSession}
                 />
-                <Divider orientation="vertical" flexItem sx={{ mx: 3, borderColor: 'common.white' }} />
+                <Divider orientation="vertical" flexItem sx={{ mx: 3 }} />
                 <CreateSessionForm onCreate={handleCreateSession} />
             </Paper>
         </Box>

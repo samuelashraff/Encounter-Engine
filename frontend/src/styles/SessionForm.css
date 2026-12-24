@@ -11,9 +11,8 @@
 }
 
 .sessionform-title {
-  font-size: 1.5rem;
-  font-weight: bold;
-  color: rgb(255, 0, 0);
+  font: var(--mui-font-h6);
+  color: var(--mui-palette-text-primary);
   margin-bottom: 1rem;
 }
 

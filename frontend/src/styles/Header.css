@@ -1,6 +1,6 @@
 .header-appbar {
-  background: #000;
-  box-shadow: 0 2px 8px 0 #000a;
+  background: var(--mui-palette-background-paper);
+  border-bottom: 1px solid var(--mui-palette-divider);
   width: 100%;
   position: relative;
   z-index: 100;
@@ -32,26 +32,29 @@
 }
 
 .header-title {
-  color: #bc0f0f;
-  font-family: 'UnifrakturCook', cursive;
-  font-size: 2.2rem;
-  letter-spacing: 2px;
+  font: var(--mui-font-h5);
+  color: var(--mui-palette-text-primary);
+  letter-spacing: 0.02em;
   text-align: center;
   user-select: none;
 }
 
+/* A quiet button: leaving is an exit, not the main action on the page. */
 .header-leave-btn {
-  background: #bb1e1eff;
-  color: #fff;
+  background: transparent;
+  color: var(--mui-palette-text-primary);
+  font: inherit;
   font-weight: 600;
-  border: none;
+  border: 1px solid var(--mui-palette-divider);
   border-radius: 0.5rem;
-  padding: 0.6rem 1.5rem;
-  font-size: 1.1rem;
+  padding: 0.5rem 1rem;
   cursor: pointer;
-  text-transform: none;
   transition: background 0.18s;
 }
 .header-leave-btn:hover {
-  background: #7a1010;
+  background: var(--mui-palette-background-raised);
+}
+.header-leave-btn:focus-visible {
+  outline: 2px solid var(--mui-palette-primary-main);
+  outline-offset: 2px;
 }
