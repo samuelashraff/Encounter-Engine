@@ -90,6 +90,8 @@ interface BoardTokenProps {
     board: BoardSize;
     /** Drawn faded, e.g. because its player isn't connected right now. */
     dimmed?: boolean;
+    /** Whether you may move it; if not, dragging it pans the board instead. */
+    draggable?: boolean;
     onDragStart: () => void;
     /** Where the token would land if dropped now. */
     onDragMove: (token: Token, footprint: Footprint, evt: Event) => void;
@@ -98,7 +100,7 @@ interface BoardTokenProps {
 }
 
 /** A token on the board or in the starting area. Drag it to move it; it snaps when dropped. */
-export default function BoardToken({ token, board, dimmed = false, onDragStart, onDragMove, onDragEnd }: BoardTokenProps) {
+export default function BoardToken({ token, board, dimmed = false, draggable = true, onDragStart, onDragMove, onDragEnd }: BoardTokenProps) {
     const squares = tokenSquares(token);
     const size = tokenPixels(token);
     const position = toPixels(token.zone, token.x, token.y);
@@ -112,7 +114,7 @@ export default function BoardToken({ token, board, dimmed = false, onDragStart, 
             offsetX={size / 2}
             offsetY={size / 2}
             opacity={dimmed ? 0.45 : 1}
-            draggable
+            draggable={draggable}
             onDragStart={onDragStart}
             onDragMove={(e) => {
                 // Follow the pointer freely within the board and the starting area above it;

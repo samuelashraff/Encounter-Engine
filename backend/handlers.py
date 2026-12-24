@@ -12,7 +12,8 @@ page (a new socket) is the same player, and two tabs count as one player.
 
 Roles: after joining, each person chooses to be the session's DM (only one; first come, first
 served) or a player with a character name. Whoever creates a session is not automatically its
-DM. The choice is kept per player for the whole session.
+DM. The choice is kept per player for the whole session, and decides what they may do with
+tokens (permissions.py).
 
 Server -> room broadcasts: token_added, token_moved, token_removed, players_changed (the player
 count and the cast: who's the DM, who plays whom, and who is connected).
@@ -29,6 +30,7 @@ from models import (AddToken, ChooseRole, ConnectAuth, CreateSession, JoinSessio
                     MoveToken, RemoveToken)
 from board import in_zone, is_free, spot_for_new_player, token_squares
 from monsters import MonsterCatalog
+from permissions import may_add_monster, may_move, may_remove
 from store import SessionStore
 
 logger = logging.getLogger("uvicorn.error")
@@ -97,6 +99,15 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
             await sio.save_session(sid, {"player_id": state["player_id"]})
             raise RequestError("This session no longer exists.")
         return session
+
+    async def member_of(sid, session_id: str) -> dict | None:
+        """This socket's player's role in the session, or None if they haven't chosen one."""
+        return await store.get_member(session_id, (await sio.get_session(sid))["player_id"])
+
+    def require(refusal: str | None) -> None:
+        """Raise with a permission check's message, if it refused."""
+        if refusal is not None:
+            raise RequestError(refusal)
 
     def require_in_zone(session: dict, zone: str, x: float, y: float) -> None:
         if not in_zone(session, zone, x, y):
@@ -228,6 +239,7 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
         request = parse(AddToken, data)
         session = await require_session(sid)
         session_id = session["id"]
+        require(may_add_monster(await member_of(sid, session_id)))
         require_in_zone(session, "board", request.x, request.y)
         if not catalog.ready:
             raise RequestError("Monsters are still loading, try again in a moment.")
@@ -251,11 +263,13 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
         session = await require_session(sid)
         session_id = session["id"]
         require_in_zone(session, request.zone, request.x, request.y)
+        member = await member_of(sid, session_id)
         async with board_lock(session_id):
             tokens = await store.list_tokens(session_id)
             moving = next((t for t in tokens if t["id"] == request.token_id), None)
             if moving is None:
                 raise RequestError("That token no longer exists.")
+            require(may_move(member, moving))
             if request.zone == "bench" and moving["kind"] != "player":
                 raise RequestError("Only player tokens can wait in the starting area.")
             if not is_free(tokens, request.zone, request.x, request.y, token_squares(moving),
@@ -272,6 +286,7 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
     async def remove_token(sid, data):
         request = parse(RemoveToken, data)
         session_id = (await require_session(sid))["id"]
+        require(may_remove(await member_of(sid, session_id)))
         # Removing a token someone else already removed is fine; only broadcast real removals.
         if await store.remove_token(session_id, request.token_id):
             await sio.emit("token_removed", {"token_id": request.token_id}, room=session_id)

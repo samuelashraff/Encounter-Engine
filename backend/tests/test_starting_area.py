@@ -42,7 +42,7 @@ async def test_players_get_a_token_in_the_starting_area_and_the_dm_does_not(new_
 
 async def test_coming_back_reuses_your_token_and_replaces_a_removed_one(new_player):
     creator = await new_player()
-    session_id = await creator.create()
+    session_id = await creator.create_as_dm()
     thorin, _ = await join_as(new_player, session_id, "player", "Thorin")
     token = player_tokens(await thorin.join(session_id))[0]
 
@@ -72,7 +72,7 @@ async def test_a_full_starting_area_sends_new_players_to_the_board_edge(new_play
 
 async def test_moving_player_tokens_between_the_starting_area_and_the_board(new_player):
     creator = await new_player()
-    session_id = await creator.create()
+    session_id = await creator.create_as_dm()
     await join_as(new_player, session_id, "player", "Thorin")
     await join_as(new_player, session_id, "player", "Elara")
     thorin, elara = player_tokens(await creator.join(session_id))
@@ -91,7 +91,7 @@ async def test_moving_player_tokens_between_the_starting_area_and_the_board(new_
 
 async def test_monsters_cannot_go_in_the_starting_area(new_player):
     dm = await new_player()
-    await dm.create()
+    await dm.create_as_dm()
     goblin = await dm.add_goblin(2.5, 2.5)
     assert await dm.call("move_token", {"token_id": goblin["id"], "x": 3.5, "y": 0.5, "zone": "bench"}) == {
         "ok": False, "error": "Only player tokens can wait in the starting area."}
@@ -99,7 +99,7 @@ async def test_monsters_cannot_go_in_the_starting_area(new_player):
 
 async def test_the_board_and_the_starting_area_have_separate_squares(new_player):
     creator = await new_player()
-    session_id = await creator.create()
+    session_id = await creator.create_as_dm()
     await join_as(new_player, session_id, "player", "Thorin")  # bench slot at (0.5, 0.5)
     # The same coordinates on the board are a different square, so a goblin fits there.
     await creator.add_goblin(0.5, 0.5)

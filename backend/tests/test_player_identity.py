@@ -9,7 +9,7 @@ from store import DEFAULT_TTL_SECONDS, SessionStore
 
 async def test_a_lone_player_can_reload_and_get_their_session_back(new_player):
     dm = await new_player()
-    session_id = await dm.create("Goblin ambush")
+    session_id = await dm.create_as_dm("Goblin ambush")
     token = await dm.add_goblin(0.3, 0.4)
 
     await dm.sio.disconnect()             # the page unloads...
@@ -40,7 +40,7 @@ async def test_two_tabs_of_the_same_player_count_once(new_player):
 
 async def test_an_empty_session_is_kept_with_an_expiry(new_player, redis):
     dm = await new_player()
-    session_id = await dm.create()
+    session_id = await dm.create_as_dm()
     await dm.add_goblin()
 
     for key in (f"session:{session_id}", f"session:{session_id}:tokens",

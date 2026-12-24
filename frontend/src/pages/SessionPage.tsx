@@ -13,6 +13,7 @@ import type { BoardSize, CastMember, ChooseRolePayload, Member, ServerToClientEv
 import { errorMessage, request } from '../utils/socketRequest';
 import { forgetSession, rememberSession } from '../utils/recentSessions';
 import { saveCharacterName } from '../utils/characterName';
+import { isDm } from '../utils/permissions';
 import '../styles/SessionPage.css';
 
 // The server's reply for an unknown or expired session code (backend/handlers.py).
@@ -212,13 +213,15 @@ function SessionPage() {
                 onLeave={() => navigate('/')}
             />
             <div className="session-body">
-                <MonsterPanel />
+                {/* Monsters are the DM's to place, so only the DM gets the panel. */}
+                {isDm(you) && <MonsterPanel />}
                 <main className="session-board">
                     {board ? (
                         <CombatGrid
                             ref={grid}
                             board={board}
                             tokens={tokens}
+                            you={you}
                             offlineOwners={offlineOwners}
                             onPlaceMonster={addToken}
                             onMoveToken={moveToken}
@@ -231,7 +234,7 @@ function SessionPage() {
                         </div>
                     )}
                     {/* Player tokens waiting in the starting area don't count: the board itself is empty. */}
-                    {board && !tokens.some(t => t.zone === 'board') && <EmptyBoardHint sessionId={sessionId} />}
+                    {board && !tokens.some(t => t.zone === 'board') && <EmptyBoardHint sessionId={sessionId} forDm={isDm(you)} />}
                 </main>
             </div>
             <RoleDialog

@@ -7,13 +7,14 @@ import DeleteOutlineRounded from '@mui/icons-material/DeleteOutlineRounded';
 import FitScreenRounded from '@mui/icons-material/FitScreenRounded';
 import RemoveRounded from '@mui/icons-material/RemoveRounded';
 import '../styles/CombatGrid.css';
-import type { BoardSize, Token, Zone } from '../types/events';
+import type { BoardSize, Member, Token, Zone } from '../types/events';
 import { Stage, Layer, Rect, Shape, Text, Circle } from 'react-konva';
 import BoardToken from './BoardToken';
 import { useElementSize } from '../hooks/useElementSize';
 import { useSnackbar } from '../context/useSnackbar';
 import { theme } from '../theme';
 import { MONSTER_DRAG_TYPE, draggedMonsterSquares } from '../utils/monster';
+import { canAddMonsters, canMove, canRemove } from '../utils/permissions';
 import {
     BENCH, BENCH_LABEL_HEIGHT, CELL_SIZE, type Footprint, blockedReason, centreOf, clamp, landingAt,
     toPixels, tokenPixels,
@@ -41,6 +42,8 @@ export interface CombatGridHandle {
 interface CombatGridProps {
     board: BoardSize;
     tokens: Token[];
+    /** This browser's role: decides which tokens it can drag, and whether it can remove them. */
+    you: Member | null;
     /** Member ids of players who aren't connected: their tokens are drawn faded. */
     offlineOwners: Set<string>;
     onPlaceMonster: (monsterIndex: string, x: number, y: number) => void;
@@ -95,7 +98,7 @@ interface Target extends Footprint {
  * monster dragged in from the panel) the squares it would land on are highlighted, gold if it
  * can go there and red if not, and a drop zone for removing tokens appears.
  */
-export default function CombatGrid({ board, tokens, offlineOwners, onPlaceMonster, onMoveToken, onRemoveToken, ref }: CombatGridProps) {
+export default function CombatGrid({ board, tokens, you, offlineOwners, onPlaceMonster, onMoveToken, onRemoveToken, ref }: CombatGridProps) {
     const showSnackbar = useSnackbar();
     const containerRef = useRef<HTMLDivElement>(null);
     const stageRef = useRef<Konva.Stage>(null);
@@ -114,7 +117,8 @@ export default function CombatGrid({ board, tokens, offlineOwners, onPlaceMonste
     // The camera is managed by Konva directly (dragging / zooming), so React never resets it;
     // `zoom` only mirrors the scale for the zoom readout.
     const [zoom, setZoom] = useState(1);
-    const [draggingToken, setDraggingToken] = useState(false);
+    // The remove drop zone: shown while dragging a token, if you're allowed to remove it.
+    const [showTrash, setShowTrash] = useState(false);
     const [overTrash, setOverTrash] = useState(false);
     const [target, setTarget] = useState<Target | null>(null);
     // The token being pointed out by focusToken; `key` restarts the ring if asked again.
@@ -209,7 +213,7 @@ export default function CombatGrid({ board, tokens, offlineOwners, onPlaceMonste
 
     // Monsters dragged in from the panel (HTML drag and drop, not Konva).
     function handleDragOver(e: ReactDragEvent<HTMLDivElement>) {
-        if (!e.dataTransfer.types.includes(MONSTER_DRAG_TYPE)) return;
+        if (!e.dataTransfer.types.includes(MONSTER_DRAG_TYPE) || !canAddMonsters(you)) return;
         e.preventDefault(); // allows the drop
         showTarget(landingUnderPointer(e));
     }
@@ -222,7 +226,7 @@ export default function CombatGrid({ board, tokens, offlineOwners, onPlaceMonste
     function handleDrop(e: ReactDragEvent<HTMLDivElement>) {
         showTarget(null);
         const monsterIndex = e.dataTransfer.getData(MONSTER_DRAG_TYPE);
-        if (!monsterIndex) return;
+        if (!monsterIndex || !canAddMonsters(you)) return;
         e.preventDefault();
         const footprint = landingUnderPointer(e);
         if (!footprint) return;
@@ -251,7 +255,7 @@ export default function CombatGrid({ board, tokens, offlineOwners, onPlaceMonste
     // Dropped over the drop zone: remove it. Somewhere it may go: move there. Otherwise it goes back.
     function handleTokenDragEnd(token: Token, footprint: Footprint, node: Konva.Node, evt: Event) {
         const remove = isOverTrash(evt);
-        setDraggingToken(false);
+        setShowTrash(false);
         setOverTrash(false);
         showTarget(null);
         if (remove) {
@@ -358,7 +362,9 @@ export default function CombatGrid({ board, tokens, offlineOwners, onPlaceMonste
                             token={token}
                             board={board}
                             dimmed={token.kind === 'player' && offlineOwners.has(token.owner)}
-                            onDragStart={() => setDraggingToken(true)}
+                            // Tokens you can't move don't pick up: dragging them pans the board.
+                            draggable={canMove(you, token)}
+                            onDragStart={() => setShowTrash(canRemove(you))}
                             onDragMove={handleTokenDragMove}
                             onDragEnd={handleTokenDragEnd}
                         />
@@ -375,7 +381,7 @@ export default function CombatGrid({ board, tokens, offlineOwners, onPlaceMonste
                 </Layer>
             </Stage>
 
-            {draggingToken && (
+            {showTrash && (
                 <div ref={trashRef} className={overTrash ? 'board-trash is-over' : 'board-trash'}>
                     <DeleteOutlineRounded fontSize="small" aria-hidden="true" />
                     <span>Drop here to remove</span>

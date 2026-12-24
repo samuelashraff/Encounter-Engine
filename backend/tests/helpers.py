@@ -64,6 +64,13 @@ class Player:
         assert ack["ok"], ack
         return ack["session"]["id"]
 
+    async def create_as_dm(self, title: str = "Goblin ambush") -> str:
+        """Create a session and take its DM role, which placing monsters needs."""
+        session_id = await self.create(title)
+        ack = await self.call("choose_role", {"role": "dm"})
+        assert ack["ok"], ack
+        return session_id
+
     async def join(self, session_id: str) -> dict:
         ack = await self.call("join_session", {"session_id": session_id})
         assert ack["ok"], ack
