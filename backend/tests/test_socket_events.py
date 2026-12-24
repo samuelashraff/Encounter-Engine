@@ -2,7 +2,7 @@
 import asyncio
 import re
 
-from store import SessionStore
+from store import DEFAULT_BOARD_COLS as COLS, DEFAULT_BOARD_ROWS as ROWS, SessionStore
 from tests.helpers import GOBLIN
 
 
@@ -13,7 +13,7 @@ async def test_create_and_join_share_session_state(new_player):
     player = await new_player()
     state = await player.join(session_id)
 
-    assert state["session"] == {"id": session_id, "title": "Goblin ambush", "cols": 40, "rows": 30}
+    assert state["session"] == {"id": session_id, "title": "Goblin ambush", "cols": COLS, "rows": ROWS}
     assert state["tokens"] == []
     assert state["num_players"] == 2
     assert await dm.wait_for("players_changed") == {"num_players": 2}
@@ -159,13 +159,13 @@ async def test_disconnecting_counts_as_leaving(new_player):
 
 
 async def test_positions_must_be_on_the_sessions_board(new_player):
-    """Positions are grid squares; the default board is 40 x 30, edges included."""
+    """Positions are grid squares; a new session gets the default board size, edges included."""
     dm = await new_player()
     await dm.create()
 
-    corner = await dm.add_goblin(40, 30)
-    assert (corner["x"], corner["y"]) == (40, 30)
+    corner = await dm.add_goblin(COLS, ROWS)
+    assert (corner["x"], corner["y"]) == (COLS, ROWS)
 
     off_board = {"ok": False, "error": "That position is off the board."}
-    assert await dm.call("add_token", {"monster_index": "goblin", "x": 40.5, "y": 1}) == off_board
-    assert await dm.call("move_token", {"token_id": corner["id"], "x": 1, "y": 30.5}) == off_board
+    assert await dm.call("add_token", {"monster_index": "goblin", "x": COLS + 0.5, "y": 1}) == off_board
+    assert await dm.call("move_token", {"token_id": corner["id"], "x": 1, "y": ROWS + 0.5}) == off_board
