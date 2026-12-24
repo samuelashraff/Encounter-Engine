@@ -1,15 +1,13 @@
 import { useState } from 'react';
-import { Button, Divider, IconButton, ListItemIcon, Menu, MenuItem, Tooltip, useMediaQuery } from '@mui/material';
+import { Button, IconButton, ListItemIcon, Menu, MenuItem, Tooltip, useMediaQuery } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
 import ContentCopyRounded from '@mui/icons-material/ContentCopyRounded';
-import LinkRounded from '@mui/icons-material/LinkRounded';
 import LogoutRounded from '@mui/icons-material/LogoutRounded';
 import MoreHoriz from '@mui/icons-material/MoreHoriz';
 import PeopleAltOutlined from '@mui/icons-material/PeopleAltOutlined';
 import TopBar from './TopBar';
 import { useSocket } from '../context/useSocket';
-import { useSnackbar } from '../context/useSnackbar';
-import { copyText } from '../utils/clipboard';
+import { useCopyToClipboard } from '../hooks/useCopyToClipboard';
 import '../styles/SessionHeader.css';
 
 interface SessionHeaderProps {
@@ -20,22 +18,15 @@ interface SessionHeaderProps {
     onLeave: () => void;
 }
 
-/** The session page's top bar: which session this is, who's here, inviting, and leaving. */
+/**
+ * The session page's top bar: which session this is, who's here, inviting, and leaving.
+ * Players join by typing the session code on the home page, so that's what we share.
+ */
 export default function SessionHeader({ sessionId, title, numPlayers, onLeave }: SessionHeaderProps) {
     const { connected } = useSocket();
-    const showSnackbar = useSnackbar();
+    const copy = useCopyToClipboard();
     const compact = useMediaQuery(useTheme().breakpoints.down('md'));
     const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
-
-    const inviteLink = `${window.location.origin}/session/${sessionId}`;
-
-    async function copy(text: string, what: string, container?: HTMLElement) {
-        if (await copyText(text, container)) {
-            showSnackbar(`${what} copied.`);
-        } else {
-            showSnackbar(`Couldn't copy automatically. ${what}: ${text}`, 'error');
-        }
-    }
 
     const actions = (
         <>
@@ -50,18 +41,18 @@ export default function SessionHeader({ sessionId, title, numPlayers, onLeave }:
                 </span>
             )}
             {compact ? (
-                <Tooltip title="Copy invite link">
+                <Tooltip title="Copy session code">
                     <IconButton
-                        aria-label="Copy invite link"
-                        onClick={() => copy(inviteLink, 'Invite link')}
+                        aria-label="Copy session code"
+                        onClick={() => copy(sessionId, 'Session code')}
                         sx={{ bgcolor: 'primary.main', color: 'primary.contrastText', '&:hover': { bgcolor: 'primary.light' } }}
                     >
-                        <LinkRounded />
+                        <ContentCopyRounded />
                     </IconButton>
                 </Tooltip>
             ) : (
-                <Button variant="contained" startIcon={<LinkRounded />} onClick={() => copy(inviteLink, 'Invite link')}>
-                    Copy invite link
+                <Button variant="contained" startIcon={<ContentCopyRounded />} onClick={() => copy(sessionId, 'Session code')}>
+                    Copy session code
                 </Button>
             )}
             <IconButton
@@ -81,16 +72,6 @@ export default function SessionHeader({ sessionId, title, numPlayers, onLeave }:
                 transformOrigin={{ vertical: 'top', horizontal: 'right' }}
                 slotProps={{ paper: { sx: { mt: 1, minWidth: 220, border: 1, borderColor: 'divider' } } }}
             >
-                <MenuItem
-                    onClick={async (e) => {
-                        await copy(sessionId, 'Session code', e.currentTarget);
-                        setMenuAnchor(null);
-                    }}
-                >
-                    <ListItemIcon><ContentCopyRounded fontSize="small" /></ListItemIcon>
-                    Copy session code
-                </MenuItem>
-                <Divider />
                 <MenuItem
                     onClick={() => {
                         setMenuAnchor(null);

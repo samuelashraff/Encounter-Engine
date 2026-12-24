@@ -1,0 +1,43 @@
+.session-unavailable {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 16px;
+}
+
+.session-unavailable-card {
+  width: 100%;
+  max-width: 440px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 32px 28px;
+  text-align: center;
+  background: var(--mui-palette-background-paper);
+  border: 1px solid var(--mui-palette-divider);
+  border-radius: 12px;
+}
+
+.session-unavailable-title {
+  margin: 0;
+  font: var(--mui-font-h5);
+}
+
+.session-unavailable-text {
+  margin: 0;
+  line-height: 1.5;
+  color: var(--mui-palette-text-secondary);
+  overflow-wrap: anywhere; /* long pasted codes */
+}
+
+.session-unavailable-actions {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}

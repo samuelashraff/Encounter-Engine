@@ -3,10 +3,10 @@
  *
  * The Clipboard API only exists on secure origins (https or localhost), so when playing over
  * the LAN (http://192.168.x.x) this falls back to selecting a hidden textarea and running the
- * older execCommand('copy'). Pass `container` when copying from inside a menu or dialog, so
- * the textarea sits inside its focus trap and keeps the selection.
+ * older execCommand('copy'). (From inside a menu or dialog, MUI's focus trap would steal the
+ * textarea's selection, so copy from outside one.)
  */
-export async function copyText(text: string, container: HTMLElement = document.body): Promise<boolean> {
+export async function copyText(text: string): Promise<boolean> {
     if (navigator.clipboard && window.isSecureContext) {
         try {
             await navigator.clipboard.writeText(text);
@@ -22,7 +22,7 @@ export async function copyText(text: string, container: HTMLElement = document.b
     textarea.style.position = 'fixed';
     textarea.style.top = '0';
     textarea.style.opacity = '0';
-    container.appendChild(textarea);
+    document.body.appendChild(textarea);
     textarea.select();
     try {
         return document.execCommand('copy');

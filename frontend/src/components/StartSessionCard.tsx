@@ -4,7 +4,7 @@ import { Button, Divider, Paper, TextField, Typography } from '@mui/material';
 interface StartSessionCardProps {
     /** Resolves once the new session exists (or creating it failed). */
     onCreate: (title: string) => Promise<void>;
-    /** Called with whatever was typed: a session code or a pasted invite link. */
+    /** Called with whatever was typed: normally a session code (a pasted link also works). */
     onJoin: (codeOrLink: string) => void;
 }
 
@@ -50,11 +50,12 @@ export default function StartSessionCard({ onCreate, onJoin }: StartSessionCardP
 
             <form onSubmit={handleJoin}>
                 <Typography component="p" variant="body2" sx={{ fontWeight: 600, mb: 1 }}>
-                    Have a code or invite link?
+                    Joining a session?
                 </Typography>
                 <div className="home-join-row">
                     <TextField
-                        label="Session code or link"
+                        label="Session code"
+                        placeholder="e.g. 12b7bff2"
                         fullWidth
                         value={code}
                         onChange={(e) => setCode(e.target.value)}
