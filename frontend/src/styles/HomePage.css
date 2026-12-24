@@ -1,0 +1,110 @@
+/* Scrolls on its own, below the top bar, if the screen is too short for the column. */
+.home-main {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  justify-content: center;
+  padding: 56px 16px 32px;
+}
+
+.home-column {
+  width: 100%;
+  max-width: 480px;
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+
+.home-intro {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.home-title {
+  margin: 0;
+  font: var(--mui-font-h4);
+  line-height: 1.15;
+}
+.home-tagline {
+  margin: 0;
+  font-size: 1rem;
+  line-height: 1.5;
+  color: var(--mui-palette-text-secondary);
+}
+
+/* The code field and the Join button share a row; the button stretches to the field's height. */
+.home-join-row {
+  display: flex;
+  gap: 8px;
+}
+
+.home-recent {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.home-recent-heading {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--mui-palette-text-secondary);
+}
+.home-recent-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--mui-palette-background-paper);
+  border: 1px solid var(--mui-palette-divider);
+  border-radius: 12px;
+}
+.home-recent-list li + li {
+  border-top: 1px solid var(--mui-palette-divider);
+}
+.home-recent-link {
+  min-height: 56px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  color: var(--mui-palette-text-primary);
+  text-decoration: none;
+}
+.home-recent-link:hover {
+  background: var(--mui-palette-background-raised);
+}
+.home-recent-link:focus-visible {
+  outline: 2px solid var(--mui-palette-primary-main);
+  outline-offset: -2px;
+}
+.home-recent-link svg {
+  color: var(--mui-palette-text-secondary);
+}
+.home-recent-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.home-recent-title {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.home-recent-meta {
+  font-size: 0.75rem;
+  color: var(--mui-palette-text-secondary);
+}
+
+@media (max-width: 599.95px) {
+  .home-main {
+    padding-top: 32px;
+  }
+  .home-title {
+    font-size: 1.75rem;
+  }
+}

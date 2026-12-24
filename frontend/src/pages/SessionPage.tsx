@@ -7,6 +7,7 @@ import { useSocket } from '../context/useSocket';
 import { useSnackbar } from '../context/useSnackbar';
 import type { BoardSize, ServerToClientEvents, Token } from '../types/events';
 import { errorMessage, request } from '../utils/socketRequest';
+import { forgetSession, rememberSession } from '../utils/recentSessions';
 import '../styles/SessionPage.css';
 
 /** Keep a position on the board (in grid squares); the server rejects anything off it. */
@@ -62,10 +63,14 @@ function SessionPage() {
                 setBoard({ cols: state.session.cols, rows: state.session.rows });
                 setTokens(state.tokens);
                 setNumPlayers(state.num_players);
+                rememberSession(state.session.id, state.session.title);
                 showSnackbar('Joined session successfully!');
             } catch (error) {
                 if (!active) return;
-                showSnackbar(errorMessage(error), 'error');
+                const message = errorMessage(error);
+                // The server's reply for an unknown or expired code (backend/handlers.py).
+                if (message === 'Session not found.') forgetSession(sessionId);
+                showSnackbar(message, 'error');
                 navigate('/');
             }
         };
