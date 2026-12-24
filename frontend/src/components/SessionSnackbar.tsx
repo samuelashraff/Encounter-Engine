@@ -18,9 +18,11 @@ export default function SessionSnackbar({
     return (
         <Snackbar
             open={open}
-            autoHideDuration={2000}
+            // Errors stay longer: some carry text to copy by hand. Hovering pauses the timer.
+            autoHideDuration={severity === 'error' ? 6000 : 3000}
             onClose={onClose}
-            anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
+            // Bottom centre, clear of the top bar's controls.
+            anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
         >
             <MuiAlert
                 onClose={onClose}
@@ -28,8 +30,7 @@ export default function SessionSnackbar({
                 sx={{
                     width: '100%',
                     bgcolor: `${severity}.main`, // from the theme palette
-                    fontWeight: 600,
-                    fontSize: 18,
+                    fontWeight: 500,
                 }}
                 elevation={6}
                 variant="filled"

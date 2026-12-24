@@ -1,34 +1,25 @@
-import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Box, Modal, Backdrop } from '@mui/material';
-import Header from '../components/Header';
-import SessionSignUpForm from '../components/SessionSignUpForm';
+import TopBar from '../components/TopBar';
+import StartSessionCard from '../components/StartSessionCard';
+import RecentSessions from '../components/RecentSessions';
 import { useSocket } from '../context/useSocket';
 import { useSnackbar } from '../context/useSnackbar';
 import { errorMessage, request } from '../utils/socketRequest';
-
-/** Accepts a bare session code or a pasted link like http://host/session/ab12cd34. */
-function sessionCodeFrom(input: string): string {
-    const trimmed = input.trim();
-    const fromLink = trimmed.match(/\/session\/([^/?#]+)/);
-    return (fromLink ? fromLink[1] : trimmed).toLowerCase();
-}
+import { sessionCodeFrom } from '../utils/sessionLinks';
+import '../styles/HomePage.css';
 
 function HomePage() {
     const { socket } = useSocket();
     const showSnackbar = useSnackbar();
     const navigate = useNavigate();
 
-    const [inputSessionId, setInputSessionId] = useState('');
-
-    // The session page joins (and sends us back here with an error if the code is wrong).
-    function handleJoinSession(e: FormEvent) {
-        e.preventDefault();
-        const code = sessionCodeFrom(inputSessionId);
+    // The session page joins (and explains if the code is wrong or the session has expired).
+    function handleJoin(codeOrLink: string) {
+        const code = sessionCodeFrom(codeOrLink);
         if (code) navigate(`/session/${code}`);
     }
 
-    async function handleCreateSession(title: string) {
+    async function handleCreate(title: string) {
         if (!socket) return;
         try {
             const { session } = await request(socket, 'create_session', { title });
@@ -39,33 +30,23 @@ function HomePage() {
     }
 
     return (
-        <div className='app-root'>
-            <Header showLeaveButton={false} />
-            <Modal
-                open={true}
-                closeAfterTransition
-                slots={{ backdrop: Backdrop }}
-                slotProps={{
-                    backdrop: {
-                        timeout: 500,
-                        sx: { backgroundColor: 'rgba(0, 0, 0, 0.7)' }
-                    }
-                }}
-            >
-                <Box
-                    display="flex"
-                    justifyContent="center"
-                    alignItems="center"
-                    height="100%"
-                >
-                    <SessionSignUpForm
-                        inputSessionId={inputSessionId}
-                        setInputSessionId={setInputSessionId}
-                        handleJoinSession={handleJoinSession}
-                        handleCreateSession={handleCreateSession}
-                    />
-                </Box>
-            </Modal>
+        <div className="app-root">
+            <TopBar>
+                <span className="topbar-wordmark">Encounter Engine</span>
+            </TopBar>
+            <main className="home-main">
+                <div className="home-column">
+                    <div className="home-intro">
+                        <h1 className="home-title">A shared battle map for your table</h1>
+                        <p className="home-tagline">
+                            Create a session, share its code with your players, and place monsters on a
+                            board everyone sees live.
+                        </p>
+                    </div>
+                    <StartSessionCard onCreate={handleCreate} onJoin={handleJoin} />
+                    <RecentSessions />
+                </div>
+            </main>
         </div>
     );
 }

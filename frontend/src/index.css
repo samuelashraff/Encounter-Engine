@@ -1,37 +1,25 @@
-:root {
-  font-family: system-ui, Avenir, Helvetica, Arial, sans-serif;
-  line-height: 1.5;
-  font-weight: 400;
+/*
+ * Colours, the body font and the page background come from the MUI theme (theme.ts),
+ * applied by <CssBaseline> in main.tsx. Use its CSS variables here and in the other
+ * stylesheets, e.g. var(--mui-palette-primary-main) or font: var(--mui-font-h6).
+ */
 
-  color-scheme: light dark;
-  color: rgba(255, 255, 255, 0.87);
-  background-color: #242424;
-
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-}
-
-a {
-  font-weight: 500;
-  color: #646cff;
-  text-decoration: inherit;
-}
-a:hover {
-  color: #535bf2;
+html,
+body,
+#root {
+  height: 100%;
 }
 
 body {
-  margin: 0;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
 }
 
-html,body {
-    height:100%;
+/* Each page: a top bar, then content filling the rest of the screen. dvh keeps mobile
+   browsers' collapsing address bars from cutting off the bottom. */
+.app-root {
+  height: 100vh;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
 }
-
-h1 {
-  font-size: 3.2em;
-  line-height: 1.1;
-}
-

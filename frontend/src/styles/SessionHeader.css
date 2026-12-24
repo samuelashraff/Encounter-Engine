@@ -1,0 +1,60 @@
+.topbar-divider {
+  width: 1px;
+  height: 28px;
+  flex: none;
+  background: var(--mui-palette-divider);
+}
+
+.session-title {
+  margin: 0;
+  min-width: 0;
+  font: var(--mui-font-h6);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-code {
+  flex: none;
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 0.75rem;
+  color: var(--mui-palette-text-secondary);
+  padding: 2px 8px;
+  border: 1px solid var(--mui-palette-divider);
+  border-radius: 6px;
+  background: var(--mui-palette-background-raised);
+}
+
+.session-status,
+.session-players {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8125rem;
+  color: var(--mui-palette-text-secondary);
+  white-space: nowrap;
+}
+.session-players {
+  gap: 6px;
+}
+
+.session-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mui-palette-success-light);
+}
+.session-status.is-offline .session-status-dot {
+  background: var(--mui-palette-warning-main);
+}
+
+/* Narrow screens: keep the dot and the player count, drop the words and the code chip
+   (the code is still in the menu). Matches MUI's "md" breakpoint used for the invite button. */
+@media (max-width: 899.95px) {
+  .session-status-label,
+  .session-players-label,
+  .session-code {
+    display: none;
+  }
+}

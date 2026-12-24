@@ -1,0 +1,51 @@
+.topbar {
+  height: 60px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  background: var(--mui-palette-background-paper);
+  border-bottom: 1px solid var(--mui-palette-divider);
+  position: relative;
+  z-index: 10;
+}
+
+.topbar-logo {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  color: var(--mui-palette-primary-main);
+}
+.topbar-logo:hover {
+  background: var(--mui-palette-background-raised);
+}
+.topbar-logo:focus-visible {
+  outline: 2px solid var(--mui-palette-primary-main);
+  outline-offset: 2px;
+}
+
+.topbar-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.topbar-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.topbar-wordmark {
+  font: var(--mui-font-h6);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}

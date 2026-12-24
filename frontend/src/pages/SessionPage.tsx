@@ -1,11 +1,26 @@
 import { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import Header from '../components/Header';
-import BoardArea from '../components/BoardArea';
+import { useNavigate, useParams } from 'react-router-dom';
+import { CircularProgress } from '@mui/material';
+import SessionHeader from '../components/SessionHeader';
+import SessionUnavailable from '../components/SessionUnavailable';
+import MonsterPanel from '../components/MonsterPanel';
+import CombatGrid from '../components/CombatGrid';
+import EmptyBoardHint from '../components/EmptyBoardHint';
 import { useSocket } from '../context/useSocket';
 import { useSnackbar } from '../context/useSnackbar';
 import type { BoardSize, ServerToClientEvents, Token } from '../types/events';
 import { errorMessage, request } from '../utils/socketRequest';
+import { forgetSession, rememberSession } from '../utils/recentSessions';
+import '../styles/SessionPage.css';
+
+// The server's reply for an unknown or expired session code (backend/handlers.py).
+const SESSION_NOT_FOUND = 'Session not found.';
+
+type JoinState =
+    | { status: 'joining' }
+    | { status: 'joined' }
+    | { status: 'not-found' }
+    | { status: 'failed'; message: string };
 
 /** Keep a position on the board (in grid squares); the server rejects anything off it. */
 function clampToBoard(board: BoardSize, x: number, y: number) {
@@ -16,10 +31,13 @@ function clampToBoard(board: BoardSize, x: number, y: number) {
 }
 
 function SessionPage() {
-    const { sessionId } = useParams<{ sessionId: string }>();
+    const { sessionId = '' } = useParams<{ sessionId: string }>();
     const navigate = useNavigate();
-    const { socket } = useSocket();
+    const { socket, connected } = useSocket();
     const showSnackbar = useSnackbar();
+
+    const [joinState, setJoinState] = useState<JoinState>({ status: 'joining' });
+    const [joinAttempt, setJoinAttempt] = useState(0); // bumped by "Try again"
 
     // The board's size in grid squares (known once we've joined) and the tokens on it
     const [board, setBoard] = useState<BoardSize | null>(null);
@@ -37,6 +55,7 @@ function SessionPage() {
     useEffect(() => {
         if (!socket || !sessionId) return;
         let active = true;
+        let joined = false;
 
         const onTokenAdded: ServerToClientEvents['token_added'] = (token) => {
             setTokens(prev => prev.some(t => t.id === token.id) ? prev : [...prev, token]);
@@ -56,15 +75,25 @@ function SessionPage() {
             try {
                 const state = await request(socket, 'join_session', { session_id: sessionId });
                 if (!active) return;
+                joined = true;
                 setSessionTitle(state.session.title);
                 setBoard({ cols: state.session.cols, rows: state.session.rows });
                 setTokens(state.tokens);
                 setNumPlayers(state.num_players);
-                showSnackbar('Joined session successfully!');
+                setJoinState({ status: 'joined' });
+                rememberSession(state.session.id, state.session.title);
             } catch (error) {
                 if (!active) return;
-                showSnackbar(errorMessage(error), 'error');
-                navigate('/');
+                const message = errorMessage(error);
+                if (message === SESSION_NOT_FOUND) {
+                    forgetSession(sessionId);
+                    setJoinState({ status: 'not-found' });
+                } else if (joined) {
+                    // A rejoin after a reconnect failed: keep showing the board; the next reconnect retries.
+                    showSnackbar(message, 'error');
+                } else {
+                    setJoinState({ status: 'failed', message });
+                }
             }
         };
 
@@ -82,8 +111,11 @@ function SessionPage() {
             socket.off('token_removed', onTokenRemoved);
             socket.off('players_changed', onPlayersChanged);
             socket.off('connect', join);
+            // However we leave the page (the Leave menu item, the logo, the back button), stop
+            // counting as a player here. The server also drops us when the socket disconnects.
+            request(socket, 'leave_session', {}).catch(() => {});
         };
-    }, [socket, sessionId, navigate, showSnackbar]);
+    }, [socket, sessionId, joinAttempt, showSnackbar]);
 
     // The server creates the token and broadcasts token_added to everyone, including us.
     async function addToken(monsterIndex: string, x: number, y: number) {
@@ -111,40 +143,54 @@ function SessionPage() {
         setTokens(prev => prev.filter(t => t.id !== id));
         try {
             await request(socket, 'remove_token', { token_id: id });
-            showSnackbar('Monster removed.');
         } catch (error) {
             showError(error);
         }
     }
 
-    async function handleLeaveSession() {
-        if (socket) {
-            try {
-                await request(socket, 'leave_session', {});
-            } catch {
-                // Leave the page regardless; the server also drops us when the socket disconnects.
-            }
-        }
-        showSnackbar('You have left the session.');
-        navigate('/');
+    if (joinState.status === 'not-found' || joinState.status === 'failed') {
+        return (
+            <SessionUnavailable
+                sessionId={sessionId}
+                reason={joinState.status}
+                message={joinState.status === 'failed' ? joinState.message : undefined}
+                onRetry={() => {
+                    setJoinState({ status: 'joining' });
+                    setJoinAttempt(n => n + 1);
+                }}
+            />
+        );
     }
 
     return (
         <div className='app-root'>
-            <Header
-                onLeaveSession={handleLeaveSession}
-                showLeaveButton={true}
-            />
-            <BoardArea
-                board={board}
-                tokens={tokens}
-                onAddToken={addToken}
-                onMoveToken={moveToken}
-                onRemoveToken={removeToken}
+            <SessionHeader
                 sessionId={sessionId}
-                sessionTitle={sessionTitle}
+                title={sessionTitle}
                 numPlayers={numPlayers}
+                // Leaving the page sends leave_session (see the effect's cleanup above).
+                onLeave={() => navigate('/')}
             />
+            <div className="session-body">
+                <MonsterPanel />
+                <main className="session-board">
+                    {board ? (
+                        <CombatGrid
+                            board={board}
+                            tokens={tokens}
+                            onPlaceMonster={addToken}
+                            onMoveToken={moveToken}
+                            onRemoveToken={removeToken}
+                        />
+                    ) : (
+                        <div className="session-board-status" role="status">
+                            <CircularProgress size={28} />
+                            <span>{connected ? 'Joining session…' : 'Connecting to the server…'}</span>
+                        </div>
+                    )}
+                    {board && tokens.length === 0 && <EmptyBoardHint sessionId={sessionId} />}
+                </main>
+            </div>
         </div>
     );
 }
