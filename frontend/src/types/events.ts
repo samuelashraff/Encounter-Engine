@@ -14,14 +14,31 @@ export interface SessionInfo extends BoardSize {
     title: string;
 }
 
-/** Something placed on the board. x/y are in grid squares and mark the token's centre. */
-export interface Token {
+/** Where a token is: the combat board, or the starting area above it (see backend/board.py). */
+export type Zone = 'board' | 'bench';
+
+/** x/y are in grid squares, within the token's zone, and mark the token's centre. */
+interface TokenBase {
     id: string;
-    kind: 'monster';
-    monster: Monster;
     x: number;
     y: number;
+    zone: Zone;
 }
+
+export interface MonsterToken extends TokenBase {
+    kind: 'monster';
+    monster: Monster;
+}
+
+/** A player's character. Created automatically when they join; `owner` is their member id. */
+export interface PlayerToken extends TokenBase {
+    kind: 'player';
+    owner: string;
+    name: string;
+}
+
+/** Something placed on the board (or waiting in the starting area). */
+export type Token = MonsterToken | PlayerToken;
 
 export type Role = 'dm' | 'player';
 
@@ -61,14 +78,14 @@ export interface ClientToServerEvents {
     join_session: (payload: { session_id: string }, ack: (res: Ack<SessionState>) => void) => void;
     leave_session: (payload: Record<string, never>, ack: (res: Ack) => void) => void;
     add_token: (payload: { monster_index: string; x: number; y: number }, ack: (res: Ack<{ token: Token }>) => void) => void;
-    move_token: (payload: { token_id: string; x: number; y: number }, ack: (res: Ack) => void) => void;
+    move_token: (payload: { token_id: string; x: number; y: number; zone: Zone }, ack: (res: Ack) => void) => void;
     remove_token: (payload: { token_id: string }, ack: (res: Ack) => void) => void;
     choose_role: (payload: ChooseRolePayload, ack: (res: Ack<{ you: Member }>) => void) => void;
 }
 
 export interface ServerToClientEvents {
     token_added: (token: Token) => void;
-    token_moved: (payload: { token_id: string; x: number; y: number }) => void;
+    token_moved: (payload: { token_id: string; x: number; y: number; zone: Zone }) => void;
     token_removed: (payload: { token_id: string }) => void;
     players_changed: (payload: PlayersState) => void;
 }

@@ -9,7 +9,7 @@ import EmptyBoardHint from '../components/EmptyBoardHint';
 import RoleDialog from '../components/RoleDialog';
 import { useSocket } from '../context/useSocket';
 import { useSnackbar } from '../context/useSnackbar';
-import type { BoardSize, CastMember, ChooseRolePayload, Member, ServerToClientEvents, Token } from '../types/events';
+import type { BoardSize, CastMember, ChooseRolePayload, Member, ServerToClientEvents, Token, Zone } from '../types/events';
 import { errorMessage, request } from '../utils/socketRequest';
 import { forgetSession, rememberSession } from '../utils/recentSessions';
 import { saveCharacterName } from '../utils/characterName';
@@ -65,8 +65,8 @@ function SessionPage() {
         const onTokenAdded: ServerToClientEvents['token_added'] = (token) => {
             setTokens(prev => prev.some(t => t.id === token.id) ? prev : [...prev, token]);
         };
-        const onTokenMoved: ServerToClientEvents['token_moved'] = ({ token_id, x, y }) => {
-            setTokens(prev => prev.map(t => t.id === token_id ? { ...t, x, y } : t));
+        const onTokenMoved: ServerToClientEvents['token_moved'] = ({ token_id, x, y, zone }) => {
+            setTokens(prev => prev.map(t => t.id === token_id ? { ...t, x, y, zone } : t));
         };
         const onTokenRemoved: ServerToClientEvents['token_removed'] = ({ token_id }) => {
             setTokens(prev => prev.filter(t => t.id !== token_id));
@@ -135,16 +135,19 @@ function SessionPage() {
         }
     }
 
-    async function moveToken(id: string, x: number, y: number) {
+    async function moveToken(id: string, x: number, y: number, zone: Zone) {
         if (!socket || !board) return;
         const previous = tokens.find(t => t.id === id);
-        const position = clampToBoard(board, x, y);
+        const position = { ...(zone === 'board' ? clampToBoard(board, x, y) : { x, y }), zone };
         setTokens(prev => prev.map(t => t.id === id ? { ...t, ...position } : t));
         try {
             await request(socket, 'move_token', { token_id: id, ...position });
         } catch (error) {
             // Put it back where the server still has it (e.g. someone took that space first).
-            if (previous) setTokens(prev => prev.map(t => t.id === id ? { ...t, x: previous.x, y: previous.y } : t));
+            if (previous) {
+                const { x: oldX, y: oldY, zone: oldZone } = previous;
+                setTokens(prev => prev.map(t => t.id === id ? { ...t, x: oldX, y: oldY, zone: oldZone } : t));
+            }
             showError(error);
         }
     }
@@ -209,7 +212,8 @@ function SessionPage() {
                             <span>{connected ? 'Joining session…' : 'Connecting to the server…'}</span>
                         </div>
                     )}
-                    {board && tokens.length === 0 && <EmptyBoardHint sessionId={sessionId} />}
+                    {/* Player tokens waiting in the starting area don't count: the board itself is empty. */}
+                    {board && !tokens.some(t => t.zone === 'board') && <EmptyBoardHint sessionId={sessionId} />}
                 </main>
             </div>
             <RoleDialog

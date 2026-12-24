@@ -8,8 +8,10 @@ Keys per session:
                                    are never sent to other clients (knowing one lets you act as
                                    that player)
     session:{id}:presence   hash   player_id -> number of that player's open connections
-    session:{id}:tokens     hash   token_id -> JSON {id, kind, monster}
-    session:{id}:positions  hash   token_id -> JSON {x, y}
+    session:{id}:tokens     hash   token_id -> JSON {id, kind: "monster", monster} or
+                                   {id, kind: "player", owner (a member's public id), name}
+    session:{id}:positions  hash   token_id -> JSON {x, y, zone} (zone: see board.py; positions
+                                   saved before zones existed have none and are on the board)
 
 Every write is a single atomic Redis operation (MULTI or a Lua script), so concurrent events
 can't overwrite each other. Every write also resets the expiry of all of the session's keys:
@@ -211,21 +213,24 @@ class SessionStore:
         for token_id, token_json in tokens.items():
             position = positions.get(token_id)
             if position is not None:
-                result.append({**json.loads(token_json), **json.loads(position)})
+                result.append({"zone": "board", **json.loads(token_json), **json.loads(position)})
         return result
 
-    async def add_token(self, session_id: str, token: dict, x: float, y: float) -> None:
+    async def add_token(self, session_id: str, token: dict, x: float, y: float,
+                        zone: str = "board") -> None:
         async with self._redis.pipeline(transaction=True) as pipe:
             pipe.hset(_tokens_key(session_id), token["id"], json.dumps(token))
-            pipe.hset(_positions_key(session_id), token["id"], json.dumps({"x": x, "y": y}))
+            pipe.hset(_positions_key(session_id), token["id"],
+                      json.dumps({"x": x, "y": y, "zone": zone}))
             self._refresh_expiry(pipe, session_id)
             await pipe.execute()
 
-    async def move_token(self, session_id: str, token_id: str, x: float, y: float) -> bool:
+    async def move_token(self, session_id: str, token_id: str, x: float, y: float,
+                         zone: str = "board") -> bool:
         """Returns False if the token doesn't exist (e.g. it was just removed)."""
         keys = [_tokens_key(session_id), _positions_key(session_id), *_all_keys(session_id)]
-        moved = await self._move_token(
-            keys=keys, args=[token_id, json.dumps({"x": x, "y": y}), self._ttl])
+        position = json.dumps({"x": x, "y": y, "zone": zone})
+        moved = await self._move_token(keys=keys, args=[token_id, position, self._ttl])
         return bool(moved)
 
     async def remove_token(self, session_id: str, token_id: str) -> bool:

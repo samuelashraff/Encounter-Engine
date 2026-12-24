@@ -50,6 +50,8 @@ class MoveToken(Request):
     token_id: TokenId
     x: Coordinate
     y: Coordinate
+    # Which area: the combat board, or the starting area ("bench") above it (see board.py).
+    zone: Literal["board", "bench"] = "board"
 
 
 class RemoveToken(Request):
