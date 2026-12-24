@@ -33,9 +33,9 @@ async def test_two_tabs_of_the_same_player_count_once(new_player):
 
     # Closing one tab doesn't make the player leave; closing their last one does.
     await tab_one.sio.disconnect()
-    assert await friend.wait_for("players_changed", count=1) == {"num_players": 2}
+    assert (await friend.wait_for("players_changed", count=1))["num_players"] == 2
     await tab_two.sio.disconnect()
-    assert await friend.wait_for("players_changed", count=2) == {"num_players": 1}
+    assert (await friend.wait_for("players_changed", count=2))["num_players"] == 1
 
 
 async def test_an_empty_session_is_kept_with_an_expiry(new_player, redis):
@@ -106,5 +106,5 @@ async def test_players_already_in_another_session_move_over_cleanly(new_player):
     await player.join(first)
 
     second = await dm.create("Second")
-    assert await player.wait_for("players_changed", count=1) == {"num_players": 1}
+    assert (await player.wait_for("players_changed", count=1))["num_players"] == 1
     assert (await (await new_player()).join(second))["num_players"] == 2

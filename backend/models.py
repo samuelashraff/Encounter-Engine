@@ -1,5 +1,5 @@
 """Validated shapes of the messages clients send. Anything else is rejected before it reaches Redis."""
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -34,6 +34,12 @@ class LeaveSession(Request):
     pass
 
 
+class ChooseRole(Request):
+    """Join the session's cast: as its DM (one per session) or as a player with a character."""
+    role: Literal["dm", "player"]
+    name: Annotated[str, Field(min_length=1, max_length=30)] | None = None  # the character's
+
+
 class AddToken(Request):
     monster_index: Annotated[str, Field(min_length=1, max_length=100)]
     x: Coordinate
@@ -44,6 +50,8 @@ class MoveToken(Request):
     token_id: TokenId
     x: Coordinate
     y: Coordinate
+    # Which area: the combat board, or the starting area ("bench") above it (see board.py).
+    zone: Literal["board", "bench"] = "board"
 
 
 class RemoveToken(Request):

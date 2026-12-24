@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type DragEvent as ReactDragEvent } from 'react';
-import type Konva from 'konva';
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type DragEvent as ReactDragEvent, type Ref } from 'react';
+import Konva from 'konva';
 import { IconButton, Tooltip } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import AddRounded from '@mui/icons-material/AddRounded';
@@ -7,78 +7,21 @@ import DeleteOutlineRounded from '@mui/icons-material/DeleteOutlineRounded';
 import FitScreenRounded from '@mui/icons-material/FitScreenRounded';
 import RemoveRounded from '@mui/icons-material/RemoveRounded';
 import '../styles/CombatGrid.css';
-import type { BoardSize, Token } from '../types/events';
-import type { Monster } from '../types/monster';
-import { Stage, Layer, Image, Group, Circle, Text, Rect, Shape } from 'react-konva';
-import useImage from 'use-image';
+import type { BoardSize, Token, Zone } from '../types/events';
+import { Stage, Layer, Rect, Shape, Text, Circle } from 'react-konva';
+import BoardToken from './BoardToken';
 import { useElementSize } from '../hooks/useElementSize';
 import { useSnackbar } from '../context/useSnackbar';
 import { theme } from '../theme';
+import { MONSTER_DRAG_TYPE, draggedMonsterSquares } from '../utils/monster';
 import {
-    MONSTER_DRAG_TYPE, draggedMonsterSquares, monsterImageUrl, monsterInitials, monsterSquares,
-} from '../utils/monster';
+    BENCH, BENCH_LABEL_HEIGHT, CELL_SIZE, type Footprint, blockedReason, centreOf, clamp, landingAt,
+    toPixels, tokenPixels,
+} from '../utils/boardGeometry';
 
-// Positions are in grid squares; this is how big a square is at 100% zoom.
-const CELL_SIZE = 64;
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 3;
 const ZOOM_STEP = 1.25; // per click of the zoom buttons
-
-const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
-
-/**
- * The squares a token covers: its top-left square (0-based column and row) and its width
- * and height in squares (1 for Medium and smaller, 2 for Large, 3 Huge, 4 Gargantuan).
- */
-interface Footprint {
-    col: number;
-    row: number;
-    squares: number;
-}
-
-/**
- * Where a token `squares` wide, centred at (x, y) in squares, lands: on the nearest whole
- * squares, kept on the board. A 1-square token's centre ends up mid-square; a 2x2 token's
- * on a grid intersection.
- */
-function footprintAt(board: BoardSize, x: number, y: number, squares: number): Footprint {
-    return {
-        col: clamp(Math.round(x - squares / 2), 0, Math.max(0, board.cols - squares)),
-        row: clamp(Math.round(y - squares / 2), 0, Math.max(0, board.rows - squares)),
-        squares,
-    };
-}
-
-/** The centre of a footprint, in squares: the position the server stores for the token. */
-function centreOf(footprint: Footprint) {
-    return { x: footprint.col + footprint.squares / 2, y: footprint.row + footprint.squares / 2 };
-}
-
-/**
- * Whether a footprint is clear of every token except `ignoreId` (the one being moved). Tokens
- * can't share squares; touching along an edge or at a corner is fine. Same rule as the
- * server's require_free_space (backend/handlers.py), which has the final say.
- */
-function isFree(footprint: Footprint, tokens: Token[], ignoreId?: string): boolean {
-    const { x, y } = centreOf(footprint);
-    return tokens.every((token) => {
-        if (token.id === ignoreId) return true;
-        const reach = (footprint.squares + monsterSquares(token.monster)) / 2 - 1e-9;
-        return Math.abs(x - token.x) >= reach || Math.abs(y - token.y) >= reach;
-    });
-}
-
-/** The highlighted landing spot while dragging; `blocked` when other tokens are in the way. */
-interface Target extends Footprint {
-    blocked: boolean;
-}
-
-/** How big a token is drawn, in board pixels: its squares less a small margin so the grid lines
- * stay visible around it. Tiny creatures share squares, so they're drawn smaller than one. */
-function tokenPixels(monster: Monster): number {
-    if (monster.size === 'tiny') return Math.round(CELL_SIZE * 0.6);
-    return monsterSquares(monster) * CELL_SIZE - 4;
-}
 
 /** Where the pointer was in the browser window when an event happened (mouse, pen or touch). */
 function clientPoint(evt: Event): { x: number; y: number } | null {
@@ -89,92 +32,70 @@ function clientPoint(evt: Event): { x: number; y: number } | null {
     return null;
 }
 
+/** What the rest of the page can ask the board to do. */
+export interface CombatGridHandle {
+    /** Pan to a token and briefly ring it, so people can find it (e.g. "where's my character?"). */
+    focusToken: (id: string) => void;
+}
+
 interface CombatGridProps {
     board: BoardSize;
     tokens: Token[];
+    /** Member ids of players who aren't connected: their tokens are drawn faded. */
+    offlineOwners: Set<string>;
     onPlaceMonster: (monsterIndex: string, x: number, y: number) => void;
-    onMoveToken: (id: string, x: number, y: number) => void;
+    onMoveToken: (id: string, x: number, y: number, zone: Zone) => void;
     onRemoveToken: (id: string) => void;
+    ref?: Ref<CombatGridHandle>;
 }
 
-interface MonsterTokenProps {
-    token: Token;
-    board: BoardSize;
-    onDragStart: () => void;
-    /** Where the token would land if dropped now. */
-    onDragMove: (token: Token, footprint: Footprint, evt: Event) => void;
-    /** Dropped: `node` is the dragged token, for settling it in place or sending it back. */
-    onDragEnd: (token: Token, footprint: Footprint, node: Konva.Node, evt: Event) => void;
-}
+const prefersReducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-/** A monster on the board: its image, or an initials disc if it has none or the image fails. */
-function MonsterToken({ token, board, onDragStart, onDragMove, onDragEnd }: MonsterTokenProps) {
-    const src = monsterImageUrl(token.monster);
-    const [image, status] = useImage(src ?? '');
-    const showImage = src && status !== 'failed';
-    const squares = monsterSquares(token.monster);
-    const size = tokenPixels(token.monster);
-
-    // Where the token would land, from its centre while it's being dragged.
-    const landingOf = (node: Konva.Node) =>
-        footprintAt(board, node.x() / CELL_SIZE, node.y() / CELL_SIZE, squares);
-
+/** A ring that pulses out around a token once, to show where it is; then it's done. */
+function FindRing({ x, y, radius, onDone }: { x: number; y: number; radius: number; onDone: () => void }) {
+    const ringRef = useRef<Konva.Circle>(null);
+    useEffect(() => {
+        const ring = ringRef.current;
+        if (!ring) return;
+        if (prefersReducedMotion()) {
+            const timer = setTimeout(onDone, 1500); // just show it for a moment
+            return () => clearTimeout(timer);
+        }
+        const tween = new Konva.Tween({
+            node: ring, duration: 1.2, scaleX: 1.6, scaleY: 1.6, opacity: 0,
+            easing: Konva.Easings.EaseOut, onFinish: onDone,
+        });
+        tween.play();
+        return () => tween.destroy();
+    }, [onDone]);
     return (
-        <Group
-            // The group's position is the token's centre, in board pixels.
-            x={token.x * CELL_SIZE}
-            y={token.y * CELL_SIZE}
-            offsetX={size / 2}
-            offsetY={size / 2}
-            draggable
-            onDragStart={onDragStart}
-            onDragMove={(e) => {
-                // Follow the pointer freely, keeping the whole token on the board; it snaps when dropped.
-                const node = e.target;
-                const half = (squares / 2) * CELL_SIZE;
-                node.x(clamp(node.x(), half, board.cols * CELL_SIZE - half));
-                node.y(clamp(node.y(), half, board.rows * CELL_SIZE - half));
-                onDragMove(token, landingOf(node), e.evt);
-            }}
-            onDragEnd={(e) => onDragEnd(token, landingOf(e.target), e.target, e.evt)}
-        >
-            {showImage ? (
-                <Image image={image} width={size} height={size} />
-            ) : (
-                <>
-                    <Circle
-                        x={size / 2}
-                        y={size / 2}
-                        radius={size / 2 - 2}
-                        fill={theme.palette.board.token}
-                        stroke={theme.palette.error.light} // red marks a monster
-                        strokeWidth={3}
-                    />
-                    <Text
-                        text={monsterInitials(token.monster.name)}
-                        width={size}
-                        height={size}
-                        align="center"
-                        verticalAlign="middle"
-                        fontSize={Math.round(size * 0.36)}
-                        fontStyle="bold"
-                        fill={theme.palette.text.primary}
-                    />
-                </>
-            )}
-        </Group>
+        <Circle
+            ref={ringRef}
+            x={x}
+            y={y}
+            radius={radius}
+            stroke={theme.palette.primary.main}
+            strokeWidth={3}
+            strokeScaleEnabled={false}
+            listening={false}
+        />
     );
 }
 
+/** The highlighted landing spot while dragging; `blocked` when the token can't go there. */
+interface Target extends Footprint {
+    blocked: boolean;
+}
+
 /**
- * The shared board. Everyone sees the same board (positions are in grid squares), but each
- * player has their own camera: drag empty space to pan, use the mouse wheel or the zoom
- * buttons to zoom. Tokens cover as many squares as their creature's size, snap to whole
- * squares and can't share squares. While one is being dragged (or a monster dragged in from
- * the panel) the squares it would land on are highlighted, gold if free and red if taken, and
- * a drop zone for removing tokens appears.
+ * The shared board, with the starting area (where new player tokens wait) above it. Everyone
+ * sees the same board, but each player has their own camera: drag empty space to pan, use the
+ * mouse wheel or the zoom buttons to zoom. Tokens cover as many squares as their creature's
+ * size, snap to whole squares and can't share squares. While one is being dragged (or a
+ * monster dragged in from the panel) the squares it would land on are highlighted, gold if it
+ * can go there and red if not, and a drop zone for removing tokens appears.
  */
-export default function CombatGrid({ board, tokens, onPlaceMonster, onMoveToken, onRemoveToken }: CombatGridProps) {
+export default function CombatGrid({ board, tokens, offlineOwners, onPlaceMonster, onMoveToken, onRemoveToken, ref }: CombatGridProps) {
     const showSnackbar = useSnackbar();
     const containerRef = useRef<HTMLDivElement>(null);
     const stageRef = useRef<Konva.Stage>(null);
@@ -183,19 +104,47 @@ export default function CombatGrid({ board, tokens, onPlaceMonster, onMoveToken,
     const boardWidth = board.cols * CELL_SIZE;
     const boardHeight = board.rows * CELL_SIZE;
 
+    // Everything drawn: the starting area (with its label) above the board.
+    const content = {
+        top: BENCH.top - BENCH_LABEL_HEIGHT,
+        width: Math.max(boardWidth, BENCH.width),
+        height: boardHeight - (BENCH.top - BENCH_LABEL_HEIGHT),
+    };
+
     // The camera is managed by Konva directly (dragging / zooming), so React never resets it;
     // `zoom` only mirrors the scale for the zoom readout.
     const [zoom, setZoom] = useState(1);
     const [draggingToken, setDraggingToken] = useState(false);
     const [overTrash, setOverTrash] = useState(false);
     const [target, setTarget] = useState<Target | null>(null);
+    // The token being pointed out by focusToken; `key` restarts the ring if asked again.
+    const [found, setFound] = useState<{ id: string; key: number } | null>(null);
+    // Stable, so the ring's animation isn't restarted every time the board re-renders.
+    const clearFound = useCallback(() => setFound(null), []);
+
+    useImperativeHandle(ref, () => ({
+        focusToken(id: string) {
+            const stage = stageRef.current;
+            const token = tokens.find((t) => t.id === id);
+            if (!stage || !token) return;
+            const centre = toPixels(token.zone, token.x, token.y);
+            const zoom = stage.scaleX();
+            const position = { x: width / 2 - centre.x * zoom, y: height / 2 - centre.y * zoom };
+            if (prefersReducedMotion()) {
+                stage.position(position);
+            } else {
+                stage.to({ ...position, duration: 0.35, easing: Konva.Easings.EaseInOut });
+            }
+            setFound({ id, key: Date.now() });
+        },
+    }), [tokens, width, height]);
 
     /** Highlight where a dragged token (or monster from the panel) would land. */
-    function showTarget(footprint: Footprint | null, ignoreId?: string) {
-        const next = footprint && { ...footprint, blocked: !isFree(footprint, tokens, ignoreId) };
+    function showTarget(footprint: Footprint | null, kind: Token['kind'] = 'monster', ignoreId?: string) {
+        const next = footprint && { ...footprint, blocked: blockedReason(footprint, kind, tokens, ignoreId) !== null };
         // Drag events fire constantly; only re-render when the highlight actually changes.
         setTarget((prev) =>
-            prev && next && prev.col === next.col && prev.row === next.row
+            prev && next && prev.zone === next.zone && prev.col === next.col && prev.row === next.row
                 && prev.squares === next.squares && prev.blocked === next.blocked ? prev : next);
     }
 
@@ -211,17 +160,20 @@ export default function CombatGrid({ board, tokens, onPlaceMonster, onMoveToken,
         setZoom(newZoom);
     }
 
-    /** Show the whole board, centred, at a zoom between `min` and `max`. */
+    /** Show the board and the starting area, centred, at a zoom between `min` and `max`. */
     function frameBoard(min: number, max: number) {
         const stage = stageRef.current;
         if (!stage || width === 0 || height === 0) return;
-        const newZoom = clamp(Math.min(width / boardWidth, height / boardHeight) * 0.95, min, max);
+        const newZoom = clamp(Math.min(width / content.width, height / content.height) * 0.95, min, max);
         stage.scale({ x: newZoom, y: newZoom });
-        stage.position({ x: (width - boardWidth * newZoom) / 2, y: (height - boardHeight * newZoom) / 2 });
+        stage.position({
+            x: (width - content.width * newZoom) / 2,
+            y: (height - content.height * newZoom) / 2 - content.top * newZoom,
+        });
         setZoom(newZoom);
     }
 
-    // Start with the whole board in view (between 50% and 100% zoom), once per board size.
+    // Start with everything in view (between 50% and 100% zoom), once per board size.
     const framedBoard = useRef<string | null>(null);
     useEffect(() => {
         const boardKey = `${board.cols}x${board.rows}`;
@@ -252,8 +204,7 @@ export default function CombatGrid({ board, tokens, onPlaceMonster, onMoveToken,
         if (!stage) return null;
         stage.setPointersPositions(e.nativeEvent);
         const point = stage.getRelativePointerPosition(); // board pixels, accounting for pan/zoom
-        if (!point) return null;
-        return footprintAt(board, point.x / CELL_SIZE, point.y / CELL_SIZE, draggedMonsterSquares(e.dataTransfer));
+        return point ? landingAt(board, point.x, point.y, draggedMonsterSquares(e.dataTransfer)) : null;
     }
 
     // Monsters dragged in from the panel (HTML drag and drop, not Konva).
@@ -275,8 +226,9 @@ export default function CombatGrid({ board, tokens, onPlaceMonster, onMoveToken,
         e.preventDefault();
         const footprint = landingUnderPointer(e);
         if (!footprint) return;
-        if (!isFree(footprint, tokens)) {
-            showSnackbar('That space is already taken.', 'error');
+        const reason = blockedReason(footprint, 'monster', tokens);
+        if (reason) {
+            showSnackbar(reason, 'error');
             return;
         }
         const { x, y } = centreOf(footprint);
@@ -293,10 +245,10 @@ export default function CombatGrid({ board, tokens, onPlaceMonster, onMoveToken,
 
     function handleTokenDragMove(token: Token, footprint: Footprint, evt: Event) {
         setOverTrash(isOverTrash(evt));
-        showTarget(footprint, token.id);
+        showTarget(footprint, token.kind, token.id);
     }
 
-    // Dropped over the drop zone: remove it. On free squares: move there. Otherwise it goes back.
+    // Dropped over the drop zone: remove it. Somewhere it may go: move there. Otherwise it goes back.
     function handleTokenDragEnd(token: Token, footprint: Footprint, node: Konva.Node, evt: Event) {
         const remove = isOverTrash(evt);
         setDraggingToken(false);
@@ -304,17 +256,28 @@ export default function CombatGrid({ board, tokens, onPlaceMonster, onMoveToken,
         showTarget(null);
         if (remove) {
             onRemoveToken(token.id);
-        } else if (isFree(footprint, tokens, token.id)) {
+        } else if (blockedReason(footprint, token.kind, tokens, token.id) === null) {
             // Settle in place right away. If it lands where it started, its position props
             // don't change, so React wouldn't move it back there.
             const { x, y } = centreOf(footprint);
-            node.position({ x: x * CELL_SIZE, y: y * CELL_SIZE });
-            onMoveToken(token.id, x, y);
+            node.position(toPixels(footprint.zone, x, y));
+            onMoveToken(token.id, x, y, footprint.zone);
         } else {
             // Slide back to where it was; its props never changed, so React won't do it.
-            node.to({ x: token.x * CELL_SIZE, y: token.y * CELL_SIZE, duration: 0.15 });
+            node.to({ ...toPixels(token.zone, token.x, token.y), duration: 0.15 });
         }
     }
+
+    // Monsters first, then player tokens from the bottom of the board up: each player's name
+    // hangs below their square, so this keeps it on top of whatever is in the square below.
+    const drawOrder = [...tokens].sort((a, b) =>
+        (a.kind === 'player' ? 1 : 0) - (b.kind === 'player' ? 1 : 0) || b.y - a.y);
+
+    const foundToken = found && tokens.find((t) => t.id === found.id);
+    const foundCentre = foundToken && toPixels(foundToken.zone, foundToken.x, foundToken.y);
+
+    const targetCorner = target && toPixels(target.zone, target.col, target.row);
+    const targetColour = target?.blocked ? theme.palette.error.light : theme.palette.primary.main;
 
     return (
         <div
@@ -325,8 +288,29 @@ export default function CombatGrid({ board, tokens, onPlaceMonster, onMoveToken,
             onDrop={handleDrop}
         >
             <Stage ref={stageRef} width={width} height={height} draggable onWheel={handleWheel}>
-                {/* The board and its grid never change during a drag, so they get their own layer. */}
+                {/* The board, its grid and the starting area never change during a drag, so they
+                    get their own layer. */}
                 <Layer listening={false}>
+                    <Text
+                        x={BENCH.left}
+                        y={BENCH.top - BENCH_LABEL_HEIGHT}
+                        text="Starting area"
+                        fontSize={14}
+                        fontStyle="bold"
+                        fontFamily={theme.typography.fontFamily}
+                        fill={theme.palette.text.secondary}
+                    />
+                    <Rect
+                        // The starting area: one row of slots, deliberately without grid lines.
+                        x={BENCH.left}
+                        y={BENCH.top}
+                        width={BENCH.width}
+                        height={BENCH.height}
+                        fill={theme.palette.board.main}
+                        stroke={theme.palette.board.edge}
+                        strokeWidth={2}
+                        cornerRadius={8}
+                    />
                     <Rect
                         width={boardWidth}
                         height={boardHeight}
@@ -354,31 +338,40 @@ export default function CombatGrid({ board, tokens, onPlaceMonster, onMoveToken,
                     />
                 </Layer>
                 <Layer>
-                    {target && !overTrash && (
+                    {target && targetCorner && !overTrash && (
                         <Rect
-                            // Gold where it can land, red where other tokens are in the way.
-                            x={target.col * CELL_SIZE}
-                            y={target.row * CELL_SIZE}
+                            x={targetCorner.x}
+                            y={targetCorner.y}
                             width={target.squares * CELL_SIZE}
                             height={target.squares * CELL_SIZE}
-                            fill={alpha(target.blocked ? theme.palette.error.light : theme.palette.primary.main, 0.16)}
-                            stroke={alpha(target.blocked ? theme.palette.error.light : theme.palette.primary.main, 0.7)}
+                            fill={alpha(targetColour, 0.16)}
+                            stroke={alpha(targetColour, 0.7)}
                             strokeWidth={2}
                             strokeScaleEnabled={false}
                             cornerRadius={4}
                             listening={false}
                         />
                     )}
-                    {tokens.map((token) => (
-                        <MonsterToken
+                    {drawOrder.map((token) => (
+                        <BoardToken
                             key={token.id}
                             token={token}
                             board={board}
+                            dimmed={token.kind === 'player' && offlineOwners.has(token.owner)}
                             onDragStart={() => setDraggingToken(true)}
                             onDragMove={handleTokenDragMove}
                             onDragEnd={handleTokenDragEnd}
                         />
                     ))}
+                    {found && foundToken && foundCentre && (
+                        <FindRing
+                            key={found.key}
+                            x={foundCentre.x}
+                            y={foundCentre.y}
+                            radius={tokenPixels(foundToken) / 2 + 6}
+                            onDone={clearFound}
+                        />
+                    )}
                 </Layer>
             </Stage>
 

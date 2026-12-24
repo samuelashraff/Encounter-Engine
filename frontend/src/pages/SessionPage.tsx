@@ -1,16 +1,18 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { CircularProgress } from '@mui/material';
 import SessionHeader from '../components/SessionHeader';
 import SessionUnavailable from '../components/SessionUnavailable';
 import MonsterPanel from '../components/MonsterPanel';
-import CombatGrid from '../components/CombatGrid';
+import CombatGrid, { type CombatGridHandle } from '../components/CombatGrid';
 import EmptyBoardHint from '../components/EmptyBoardHint';
+import RoleDialog from '../components/RoleDialog';
 import { useSocket } from '../context/useSocket';
 import { useSnackbar } from '../context/useSnackbar';
-import type { BoardSize, ServerToClientEvents, Token } from '../types/events';
+import type { BoardSize, CastMember, ChooseRolePayload, Member, ServerToClientEvents, Token, Zone } from '../types/events';
 import { errorMessage, request } from '../utils/socketRequest';
 import { forgetSession, rememberSession } from '../utils/recentSessions';
+import { saveCharacterName } from '../utils/characterName';
 import '../styles/SessionPage.css';
 
 // The server's reply for an unknown or expired session code (backend/handlers.py).
@@ -46,6 +48,23 @@ function SessionPage() {
     // Session states
     const [sessionTitle, setSessionTitle] = useState("");
     const [numPlayers, setNumPlayers] = useState<number | undefined>(undefined);
+    // Who's who: this browser's role (null until chosen) and the whole cast, DM first.
+    const [you, setYou] = useState<Member | null>(null);
+    const [players, setPlayers] = useState<CastMember[]>([]);
+
+    // Which player owns which token (by member id), and whose players aren't connected.
+    const tokenByOwner = useMemo(
+        () => new Map(tokens.flatMap(t => t.kind === 'player' ? [[t.owner, t.id] as const] : [])),
+        [tokens],
+    );
+    const offlineOwners = useMemo(() => new Set(players.filter(p => !p.online).map(p => p.id)), [players]);
+    const grid = useRef<CombatGridHandle>(null);
+
+    /** Pan the board to a member's token (from the cast list, or your own badge). */
+    function findMember(memberId: string) {
+        const tokenId = tokenByOwner.get(memberId);
+        if (tokenId) grid.current?.focusToken(tokenId);
+    }
 
     function showError(error: unknown) {
         showSnackbar(errorMessage(error), 'error');
@@ -60,14 +79,15 @@ function SessionPage() {
         const onTokenAdded: ServerToClientEvents['token_added'] = (token) => {
             setTokens(prev => prev.some(t => t.id === token.id) ? prev : [...prev, token]);
         };
-        const onTokenMoved: ServerToClientEvents['token_moved'] = ({ token_id, x, y }) => {
-            setTokens(prev => prev.map(t => t.id === token_id ? { ...t, x, y } : t));
+        const onTokenMoved: ServerToClientEvents['token_moved'] = ({ token_id, x, y, zone }) => {
+            setTokens(prev => prev.map(t => t.id === token_id ? { ...t, x, y, zone } : t));
         };
         const onTokenRemoved: ServerToClientEvents['token_removed'] = ({ token_id }) => {
             setTokens(prev => prev.filter(t => t.id !== token_id));
         };
-        const onPlayersChanged: ServerToClientEvents['players_changed'] = ({ num_players }) => {
+        const onPlayersChanged: ServerToClientEvents['players_changed'] = ({ num_players, players }) => {
             setNumPlayers(num_players);
+            setPlayers(players);
         };
 
         // Join and load the current board. Also runs after a reconnect (e.g. the backend restarted).
@@ -80,6 +100,8 @@ function SessionPage() {
                 setBoard({ cols: state.session.cols, rows: state.session.rows });
                 setTokens(state.tokens);
                 setNumPlayers(state.num_players);
+                setPlayers(state.players);
+                setYou(state.you);
                 setJoinState({ status: 'joined' });
                 rememberSession(state.session.id, state.session.title);
             } catch (error) {
@@ -127,16 +149,19 @@ function SessionPage() {
         }
     }
 
-    async function moveToken(id: string, x: number, y: number) {
+    async function moveToken(id: string, x: number, y: number, zone: Zone) {
         if (!socket || !board) return;
         const previous = tokens.find(t => t.id === id);
-        const position = clampToBoard(board, x, y);
+        const position = { ...(zone === 'board' ? clampToBoard(board, x, y) : { x, y }), zone };
         setTokens(prev => prev.map(t => t.id === id ? { ...t, ...position } : t));
         try {
             await request(socket, 'move_token', { token_id: id, ...position });
         } catch (error) {
             // Put it back where the server still has it (e.g. someone took that space first).
-            if (previous) setTokens(prev => prev.map(t => t.id === id ? { ...t, x: previous.x, y: previous.y } : t));
+            if (previous) {
+                const { x: oldX, y: oldY, zone: oldZone } = previous;
+                setTokens(prev => prev.map(t => t.id === id ? { ...t, x: oldX, y: oldY, zone: oldZone } : t));
+            }
             showError(error);
         }
     }
@@ -149,6 +174,14 @@ function SessionPage() {
         } catch (error) {
             showError(error);
         }
+    }
+
+    // Throws with the server's message (e.g. someone else just took the DM role) for the dialog.
+    async function chooseRole(choice: ChooseRolePayload) {
+        if (!socket) return;
+        const { you } = await request(socket, 'choose_role', choice);
+        setYou(you);
+        if (you.name) saveCharacterName(you.name);
     }
 
     if (joinState.status === 'not-found' || joinState.status === 'failed') {
@@ -171,6 +204,10 @@ function SessionPage() {
                 sessionId={sessionId}
                 title={sessionTitle}
                 numPlayers={numPlayers}
+                you={you}
+                players={players}
+                canFind={(memberId) => tokenByOwner.has(memberId)}
+                onFind={findMember}
                 // Leaving the page sends leave_session (see the effect's cleanup above).
                 onLeave={() => navigate('/')}
             />
@@ -179,8 +216,10 @@ function SessionPage() {
                 <main className="session-board">
                     {board ? (
                         <CombatGrid
+                            ref={grid}
                             board={board}
                             tokens={tokens}
+                            offlineOwners={offlineOwners}
                             onPlaceMonster={addToken}
                             onMoveToken={moveToken}
                             onRemoveToken={removeToken}
@@ -191,9 +230,15 @@ function SessionPage() {
                             <span>{connected ? 'Joining session…' : 'Connecting to the server…'}</span>
                         </div>
                     )}
-                    {board && tokens.length === 0 && <EmptyBoardHint sessionId={sessionId} />}
+                    {/* Player tokens waiting in the starting area don't count: the board itself is empty. */}
+                    {board && !tokens.some(t => t.zone === 'board') && <EmptyBoardHint sessionId={sessionId} />}
                 </main>
             </div>
+            <RoleDialog
+                open={joinState.status === 'joined' && !you}
+                dmTaken={players.some(p => p.role === 'dm')}
+                onChoose={chooseRole}
+            />
         </div>
     );
 }

@@ -7,6 +7,8 @@ interface BoardPalette {
     /** The grid lines between squares. */
     grid: string;
     token: string;
+    /** The ring around player tokens (monsters' is the error red). */
+    player: string;
 }
 
 // Extra palette tokens. Like the built-in ones, each becomes a CSS variable
@@ -44,7 +46,7 @@ export const theme = createTheme({
         background: { default: '#121215', paper: '#1b1b20', raised: '#26262d' },
         text: { primary: '#ececf1', secondary: '#a3a3ae' },
         divider: '#35353f',
-        board: { main: '#1f1d1a', edge: '#3d3930', grid: 'rgba(255, 255, 255, 0.08)', token: '#2b2925' },
+        board: { main: '#1f1d1a', edge: '#3d3930', grid: 'rgba(255, 255, 255, 0.08)', token: '#2b2925', player: '#79b0f2' },
     },
     typography: {
         fontFamily: "'Inter', system-ui, sans-serif",

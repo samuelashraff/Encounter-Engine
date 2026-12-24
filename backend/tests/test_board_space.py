@@ -3,7 +3,7 @@ import asyncio
 
 import pytest
 
-from handlers import overlaps
+from board import overlaps
 from monsters import footprint_squares
 from store import SessionStore
 
