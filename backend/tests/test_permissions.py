@@ -1,11 +1,13 @@
 """What each role may do with tokens: the DM runs monsters and can move or remove anything;
 players move only their own token (anywhere); people without a role can only watch."""
 
-NO_ROLE = {"ok": False, "error": "Choose whether you're the DM or a player first."}
-DM_ADDS = {"ok": False, "error": "Only the DM can add monsters."}
-DM_MOVES_MONSTERS = {"ok": False, "error": "Only the DM can move monsters."}
-OWN_TOKEN_ONLY = {"ok": False, "error": "You can only move your own token."}
-DM_REMOVES = {"ok": False, "error": "Only the DM can remove tokens."}
+from tests.helpers import error
+
+NO_ROLE = error("no_role")
+DM_ADDS = error("only_dm_adds_monsters")
+DM_MOVES_MONSTERS = error("only_dm_moves_monsters")
+OWN_TOKEN_ONLY = error("own_token_only")
+DM_REMOVES = error("only_dm_removes_tokens")
 
 
 async def as_player(new_player, session_id: str, name: str):

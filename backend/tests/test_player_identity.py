@@ -5,6 +5,7 @@ import pytest
 import socketio
 
 from store import DEFAULT_TTL_SECONDS, SessionStore
+from tests.helpers import error
 
 
 async def test_a_lone_player_can_reload_and_get_their_session_back(new_player):
@@ -74,10 +75,8 @@ async def test_an_expired_session_is_reported_clearly(new_player, redis):
     session_id = await dm.create()
     await redis.delete(*[key async for key in redis.scan_iter(match=f"session:{session_id}*")])
 
-    assert await dm.call("add_token", {"monster_index": "goblin", "x": 0.5, "y": 0.5}) == {
-        "ok": False, "error": "This session no longer exists."}
-    assert await (await new_player()).call("join_session", {"session_id": session_id}) == {
-        "ok": False, "error": "Session not found."}
+    assert await dm.call("add_token", {"monster_index": "goblin", "x": 0.5, "y": 0.5}) == error("session_expired")
+    assert await (await new_player()).call("join_session", {"session_id": session_id}) == error("session_not_found")
 
 
 async def test_connecting_without_a_valid_player_id_is_refused(server_url):

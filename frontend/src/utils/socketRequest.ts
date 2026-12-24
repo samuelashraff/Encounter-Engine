@@ -1,4 +1,5 @@
 import type { AppSocket, ClientToServerEvents } from '../types/events';
+import { ServerException } from './errors';
 
 const ACK_TIMEOUT_MS = 5000;
 
@@ -9,7 +10,9 @@ type Success<E extends EventName> = Extract<Reply<E>, { ok: true }>;
 
 /**
  * Send an event and wait for the server's acknowledgement.
- * Resolves with the reply on success; throws an Error with the server's message otherwise.
+ * Resolves with the reply on success. If the server refuses, throws a ServerException carrying
+ * its error code (turn it into words with errorMessage from ./errors); if no reply arrives in
+ * time, socket.io's timeout error.
  */
 export async function request<E extends EventName>(
     socket: AppSocket,
@@ -21,17 +24,9 @@ export async function request<E extends EventName>(
         emitWithAck(event: E, payload: Payload<E>): Promise<Reply<E>>;
     };
     const reply = await timed.emitWithAck(event, payload);
-    if (!reply.ok) throw new Error(reply.error);
-    return reply as Success<E>;
-}
-
-export function errorMessage(error: unknown): string {
-    if (error instanceof Error) {
-        // socket.io's message when no acknowledgement arrives in time
-        if (error.message === 'operation has timed out') {
-            return 'The server did not respond. Check your connection and try again.';
-        }
-        return error.message;
+    if (!reply.ok) {
+        if (reply.error.detail) console.warn(`${event} failed: ${reply.error.code}: ${reply.error.detail}`);
+        throw new ServerException(reply.error.code, reply.error.detail);
     }
-    return 'Something went wrong.';
+    return reply as Success<E>;
 }

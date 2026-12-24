@@ -10,6 +10,7 @@ from redis import asyncio as aioredis
 from redis.exceptions import RedisError
 
 import config
+from exceptions import CatalogLoadingException
 from handlers import register_handlers
 from monsters import MonsterCatalog
 from store import SessionStore
@@ -58,7 +59,7 @@ def create_app(redis=None, catalog: MonsterCatalog | None = None):
     async def get_monsters():
         if not catalog.ready:
             return JSONResponse(
-                {"detail": "Monster catalog is still loading"},
+                {"error": {"code": CatalogLoadingException.code}},
                 status_code=503,
                 headers={"Retry-After": "2"},
             )

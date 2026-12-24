@@ -17,6 +17,11 @@ GOBLIN = {"index": "goblin", "name": "Goblin", "image": "/api/images/monsters/go
           "hp": 7, "type": "humanoid", "cr": 0.25, "size": "small"}
 
 
+def error(code: str) -> dict:
+    """The reply to a request that failed with the given error code (see exceptions.py)."""
+    return {"ok": False, "error": {"code": code}}
+
+
 def client_factory(handler):
     """Make MonsterCatalog's HTTP client answer from `handler` instead of the network."""
     def factory(**kwargs):

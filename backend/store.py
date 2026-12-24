@@ -20,6 +20,8 @@ sessions are never deleted when they empty, they expire after `ttl_seconds` with
 import json
 import secrets
 
+from exceptions import DmTakenException, SessionExpiredException
+
 DEFAULT_TTL_SECONDS = 24 * 60 * 60
 # New sessions' board, in grid squares (5 ft each in D&D terms): about one room or clearing,
 # small enough to see whole with readable tokens. Existing sessions keep their own size.
@@ -50,7 +52,7 @@ return 1
 # KEYS: session, members, then every session key. ARGV: player_id, member JSON, role, ttl.
 # Join the cast. Atomic, so two people choosing DM at once can't both get it.
 # Returns 1 (joined), 0 (already a member: keep their earlier choice), -1 (the DM role is
-# taken) or -2 (the session has expired).
+# taken) or -2 (the session has expired); claim_role turns the last two into errors.
 CLAIM_ROLE_LUA = """
 if redis.call('EXISTS', KEYS[1]) == 0 then
     return -2
@@ -145,13 +147,18 @@ class SessionStore:
     # --- members (who's the DM, who's playing whom) ----------------------------------------
 
     async def claim_role(self, session_id: str, player_id: str, role: str,
-                         name: str | None) -> str:
-        """Add the player to the session's cast. Returns "joined", "already-member" (their
-        earlier choice stands), "dm-taken" or "expired"."""
+                         name: str | None) -> bool:
+        """Add the player to the session's cast. Returns True if they just joined it, False if
+        they already had a role (their earlier choice stands). Raises DmTakenException if they
+        asked to be the DM and someone else is, or SessionExpiredException if it has expired."""
         member = {"id": secrets.token_hex(4), "role": role, "name": name}
         keys = [_session_key(session_id), _members_key(session_id), *_all_keys(session_id)]
         result = await self._claim_role(keys=keys, args=[player_id, json.dumps(member), role, self._ttl])
-        return {1: "joined", 0: "already-member", -1: "dm-taken", -2: "expired"}[result]
+        if result == -1:
+            raise DmTakenException()
+        if result == -2:
+            raise SessionExpiredException()
+        return result == 1
 
     async def get_member(self, session_id: str, player_id: str) -> dict | None:
         """The player's role in the session ({id, role, name}), or None if they haven't chosen."""

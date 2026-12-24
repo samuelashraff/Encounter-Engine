@@ -15,6 +15,7 @@ import { useSnackbar } from '../context/useSnackbar';
 import { theme } from '../theme';
 import { MONSTER_DRAG_TYPE, draggedMonsterSquares } from '../utils/monster';
 import { canAddMonsters, canMove, canRemove } from '../utils/permissions';
+import { ERROR_MESSAGES } from '../utils/errors';
 import {
     BENCH, BENCH_LABEL_HEIGHT, CELL_SIZE, type Footprint, blockedReason, centreOf, clamp, landingAt,
     toPixels, tokenPixels,
@@ -232,7 +233,7 @@ export default function CombatGrid({ board, tokens, you, offlineOwners, onPlaceM
         if (!footprint) return;
         const reason = blockedReason(footprint, 'monster', tokens);
         if (reason) {
-            showSnackbar(reason, 'error');
+            showSnackbar(ERROR_MESSAGES[reason], 'error');
             return;
         }
         const { x, y } = centreOf(footprint);

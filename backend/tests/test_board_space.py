@@ -6,8 +6,9 @@ import pytest
 from board import overlaps
 from monsters import footprint_squares
 from store import SessionStore
+from tests.helpers import error
 
-TAKEN = {"ok": False, "error": "That space is already taken."}
+TAKEN = error("space_taken")
 
 
 @pytest.mark.parametrize("a, b, expected", [

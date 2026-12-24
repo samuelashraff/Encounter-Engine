@@ -1,7 +1,9 @@
 """Socket.IO event handlers.
 
 Every client -> server event replies through a Socket.IO acknowledgement:
-    {"ok": True, ...data}  or  {"ok": False, "error": "message"}
+    {"ok": True, ...data}  or  {"ok": False, "error": {"code": "...", "detail": "..."}}
+Handlers report failures by raising the errors in exceptions.py; the frontend turns each error's
+code into wording for the user.
 
 Each socket's state lives server-side (sio.save_session): the player_id it connected with
 and, once it creates or joins one, its session_id. The session is never taken from the
@@ -29,15 +31,16 @@ from socketio.exceptions import ConnectionRefusedError
 from models import (AddToken, ChooseRole, ConnectAuth, CreateSession, JoinSession, LeaveSession,
                     MoveToken, RemoveToken)
 from board import in_zone, is_free, spot_for_new_player, token_squares
+from exceptions import (AppException, CatalogLoadingException, InvalidRequestException,
+                    NameRequiredException, NotInSessionException, OffBoardException,
+                    SessionExpiredException, SessionNotFoundException, SpaceTakenException,
+                    StartingAreaIsForPlayersException, TokenNotFoundException,
+                    UnknownMonsterException)
 from monsters import MonsterCatalog
-from permissions import may_add_monster, may_move, may_remove
+from permissions import require_can_add_monster, require_can_move, require_can_remove
 from store import SessionStore
 
 logger = logging.getLogger("uvicorn.error")
-
-
-class RequestError(Exception):
-    """Raised inside a handler to reply {"ok": False, "error": message}."""
 
 
 def ok(**data) -> dict:
@@ -50,7 +53,7 @@ def parse(model, data):
     except ValidationError as exc:
         first = exc.errors()[0]
         field = ".".join(str(part) for part in first["loc"]) or "request"
-        raise RequestError(f"Invalid {field}: {first['msg']}") from None
+        raise InvalidRequestException(f"{field}: {first['msg']}") from None
 
 
 def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
@@ -70,17 +73,17 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
         return lock
 
     def event(name):
-        """Register a handler that replies via ack and turns errors into {"ok": False}."""
+        """Register a handler that replies via ack, turning errors into {"ok": False, ...}."""
         def decorate(handler):
             @functools.wraps(handler)
             async def wrapper(sid, data=None):
                 try:
                     return await handler(sid, data)
-                except RequestError as exc:
-                    return {"ok": False, "error": str(exc)}
+                except AppException as exc:
+                    return exc.to_reply()
                 except Exception:
                     logger.exception("Error handling %s", name)
-                    return {"ok": False, "error": "Something went wrong on the server."}
+                    return AppException().to_reply()  # "internal_error"
             sio.on(name, wrapper)
             return handler
         return decorate
@@ -93,25 +96,20 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
         state = await sio.get_session(sid)
         session_id = state.get("session_id")
         if session_id is None:
-            raise RequestError("Join a session first.")
+            raise NotInSessionException()
         session = await store.get_session(session_id)
         if session is None:  # it expired
             await sio.save_session(sid, {"player_id": state["player_id"]})
-            raise RequestError("This session no longer exists.")
+            raise SessionExpiredException()
         return session
 
     async def member_of(sid, session_id: str) -> dict | None:
         """This socket's player's role in the session, or None if they haven't chosen one."""
         return await store.get_member(session_id, (await sio.get_session(sid))["player_id"])
 
-    def require(refusal: str | None) -> None:
-        """Raise with a permission check's message, if it refused."""
-        if refusal is not None:
-            raise RequestError(refusal)
-
     def require_in_zone(session: dict, zone: str, x: float, y: float) -> None:
         if not in_zone(session, zone, x, y):
-            raise RequestError("That position is off the board.")
+            raise OffBoardException()
 
     async def ensure_player_token(session_id: str, player_id: str) -> None:
         """Give a player a token if they don't have one: when they first choose their role,
@@ -177,7 +175,7 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
         try:
             player_id = ConnectAuth.model_validate(auth or {}).player_id
         except ValidationError:
-            raise ConnectionRefusedError("A valid player_id is required to connect.") from None
+            raise ConnectionRefusedError("invalid_player_id") from None
         await sio.save_session(sid, {"player_id": player_id})
 
     @sio.event
@@ -199,7 +197,7 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
         request = parse(JoinSession, data)
         if await current_session_id(sid) != request.session_id:
             if not await store.session_exists(request.session_id):
-                raise RequestError("Session not found.")
+                raise SessionNotFoundException()
             await leave_current(sid)
             await enter(sid, request.session_id)
         player_id = (await sio.get_session(sid))["player_id"]
@@ -217,19 +215,15 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
         request = parse(ChooseRole, data)
         session_id = (await require_session(sid))["id"]
         if request.role == "player" and not request.name:
-            raise RequestError("Enter your character's name.")
+            raise NameRequiredException()
         player_id = (await sio.get_session(sid))["player_id"]
 
-        result = await store.claim_role(session_id, player_id, request.role,
-                                        request.name if request.role == "player" else None)
-        if result == "dm-taken":
-            raise RequestError("Someone else is already the DM.")
-        if result == "expired":
-            raise RequestError("This session no longer exists.")
-        if result == "joined":
+        # Raises DmTakenException if someone else is the DM. If this player already had a role
+        # (e.g. they chose in another tab), their earlier choice stands.
+        if await store.claim_role(session_id, player_id, request.role,
+                                  request.name if request.role == "player" else None):
             await broadcast_players(session_id)
             await ensure_player_token(session_id, player_id)
-        # "already-member" (e.g. they chose in another tab): their earlier choice stands.
         return ok(you=await store.get_member(session_id, player_id))
 
     # --- tokens ---------------------------------------------------------------------------
@@ -239,19 +233,19 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
         request = parse(AddToken, data)
         session = await require_session(sid)
         session_id = session["id"]
-        require(may_add_monster(await member_of(sid, session_id)))
+        require_can_add_monster(await member_of(sid, session_id))
         require_in_zone(session, "board", request.x, request.y)
         if not catalog.ready:
-            raise RequestError("Monsters are still loading, try again in a moment.")
+            raise CatalogLoadingException()
         monster = catalog.get(request.monster_index)
         if monster is None:
-            raise RequestError("Unknown monster.")
+            raise UnknownMonsterException(request.monster_index)
 
         token = {"id": store.new_token_id(), "kind": "monster", "monster": monster}
         async with board_lock(session_id):
             if not is_free(await store.list_tokens(session_id), "board", request.x, request.y,
                            token_squares(token)):
-                raise RequestError("That space is already taken.")
+                raise SpaceTakenException()
             await store.add_token(session_id, token, request.x, request.y, "board")
         placed = {**token, "x": request.x, "y": request.y, "zone": "board"}
         await sio.emit("token_added", placed, room=session_id)
@@ -268,16 +262,16 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
             tokens = await store.list_tokens(session_id)
             moving = next((t for t in tokens if t["id"] == request.token_id), None)
             if moving is None:
-                raise RequestError("That token no longer exists.")
-            require(may_move(member, moving))
+                raise TokenNotFoundException()
+            require_can_move(member, moving)
             if request.zone == "bench" and moving["kind"] != "player":
-                raise RequestError("Only player tokens can wait in the starting area.")
+                raise StartingAreaIsForPlayersException()
             if not is_free(tokens, request.zone, request.x, request.y, token_squares(moving),
                            ignore_id=moving["id"]):
-                raise RequestError("That space is already taken.")
+                raise SpaceTakenException()
             if not await store.move_token(session_id, request.token_id, request.x, request.y,
                                           request.zone):
-                raise RequestError("That token no longer exists.")
+                raise TokenNotFoundException()
         await sio.emit("token_moved", {"token_id": request.token_id, "x": request.x,
                                        "y": request.y, "zone": request.zone}, room=session_id)
         return ok()
@@ -286,7 +280,7 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
     async def remove_token(sid, data):
         request = parse(RemoveToken, data)
         session_id = (await require_session(sid))["id"]
-        require(may_remove(await member_of(sid, session_id)))
+        require_can_remove(await member_of(sid, session_id))
         # Removing a token someone else already removed is fine; only broadcast real removals.
         if await store.remove_token(session_id, request.token_id):
             await sio.emit("token_removed", {"token_id": request.token_id}, room=session_id)

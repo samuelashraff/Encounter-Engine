@@ -3,7 +3,7 @@ import asyncio
 import re
 
 from store import DEFAULT_BOARD_COLS as COLS, DEFAULT_BOARD_ROWS as ROWS, SessionStore
-from tests.helpers import GOBLIN
+from tests.helpers import GOBLIN, error
 
 
 async def test_create_and_join_share_session_state(new_player):
@@ -28,11 +28,11 @@ async def test_joining_your_own_session_again_is_harmless(new_player):
 
 async def test_joining_unknown_or_malformed_sessions_fails(new_player):
     player = await new_player()
-    assert await player.call("join_session", {"session_id": "00000000"}) == {
-        "ok": False, "error": "Session not found."}
+    assert await player.call("join_session", {"session_id": "00000000"}) == error("session_not_found")
     malformed = await player.call("join_session", {"session_id": "../../etc"})
     assert malformed["ok"] is False
-    assert "session_id" in malformed["error"]
+    assert malformed["error"]["code"] == "invalid_request"
+    assert "session_id" in malformed["error"]["detail"]  # says which field, for developers
 
 
 async def test_sockets_outside_a_session_cannot_change_it(new_player):
@@ -47,7 +47,7 @@ async def test_sockets_outside_a_session_cannot_change_it(new_player):
         ("move_token", {"token_id": token["id"], "x": 0.1, "y": 0.1}),
         ("remove_token", {"token_id": token["id"]}),
     ]:
-        assert await outsider.call(event, payload) == {"ok": False, "error": "Join a session first."}
+        assert await outsider.call(event, payload) == error("not_in_session")
 
     # Naming the session in the message (the old protocol) doesn't work either.
     old_style = await outsider.call("add_token", {
@@ -97,8 +97,7 @@ async def test_token_lifecycle_uses_server_side_monster_data(new_player):
     assert await player.wait_for("token_removed") == {"token_id": token["id"]}
 
     # Moving a removed token fails and doesn't bring it back.
-    assert await dm.call("move_token", {"token_id": token["id"], "x": 0.1, "y": 0.1}) == {
-        "ok": False, "error": "That token no longer exists."}
+    assert await dm.call("move_token", {"token_id": token["id"], "x": 0.1, "y": 0.1}) == error("token_not_found")
     assert (await (await new_player()).join(session_id))["tokens"] == []
 
 
@@ -147,8 +146,7 @@ async def test_leaving_updates_the_count_and_revokes_access(new_player):
 
     assert await player.call("leave_session") == {"ok": True}
     assert (await dm.wait_for("players_changed", count=2))["num_players"] == 1
-    assert await player.call("add_token", {"monster_index": "goblin", "x": 0.5, "y": 0.5}) == {
-        "ok": False, "error": "Join a session first."}
+    assert await player.call("add_token", {"monster_index": "goblin", "x": 0.5, "y": 0.5}) == error("not_in_session")
 
 
 async def test_disconnecting_counts_as_leaving(new_player):
@@ -169,6 +167,6 @@ async def test_positions_must_be_on_the_sessions_board(new_player):
     corner = await dm.add_goblin(COLS, ROWS)
     assert (corner["x"], corner["y"]) == (COLS, ROWS)
 
-    off_board = {"ok": False, "error": "That position is off the board."}
+    off_board = error("off_board")
     assert await dm.call("add_token", {"monster_index": "goblin", "x": COLS + 0.5, "y": 1}) == off_board
     assert await dm.call("move_token", {"token_id": corner["id"], "x": 1, "y": ROWS + 0.5}) == off_board

@@ -4,9 +4,10 @@ import json
 
 from board import BENCH_SLOTS, spot_for_new_player
 from store import SessionStore
+from tests.helpers import error
 
-OFF_BOARD = {"ok": False, "error": "That position is off the board."}
-TAKEN = {"ok": False, "error": "That space is already taken."}
+OFF_BOARD = error("off_board")
+TAKEN = error("space_taken")
 
 
 async def join_as(new_player, session_id: str, role: str, name: str | None = None):
@@ -93,8 +94,7 @@ async def test_monsters_cannot_go_in_the_starting_area(new_player):
     dm = await new_player()
     await dm.create_as_dm()
     goblin = await dm.add_goblin(2.5, 2.5)
-    assert await dm.call("move_token", {"token_id": goblin["id"], "x": 3.5, "y": 0.5, "zone": "bench"}) == {
-        "ok": False, "error": "Only player tokens can wait in the starting area."}
+    assert await dm.call("move_token", {"token_id": goblin["id"], "x": 3.5, "y": 0.5, "zone": "bench"}) == error("starting_area_players_only")
 
 
 async def test_the_board_and_the_starting_area_have_separate_squares(new_player):

@@ -4,31 +4,36 @@
     player   moves their own token, anywhere (on the board or in the starting area)
 
 Anyone who hasn't chosen a role yet can only watch, so until someone takes the DM role nobody
-can touch monsters. Each check returns None if allowed, or the message to reply with.
-The frontend mirrors these rules so the board only lets you drag what you may move
+can touch monsters. Each check raises a PermissionDeniedException (exceptions.py) if the action
+isn't allowed. The frontend mirrors these rules so the board only lets you drag what you may move
 (frontend/src/utils/permissions.ts); these checks are the ones that count.
 """
+from exceptions import (NoRoleException, OnlyDmAddsMonstersException, OnlyDmMovesMonstersException,
+                    OnlyDmRemovesTokensException, OwnTokenOnlyException)
 
-NO_ROLE = "Choose whether you're the DM or a player first."
 
-
-def may_add_monster(member: dict | None) -> str | None:
+def require_role(member: dict | None) -> dict:
+    """The member, if they've chosen a role."""
     if member is None:
-        return NO_ROLE
-    return None if member["role"] == "dm" else "Only the DM can add monsters."
+        raise NoRoleException()
+    return member
 
 
-def may_move(member: dict | None, token: dict) -> str | None:
-    if member is None:
-        return NO_ROLE
+def require_can_add_monster(member: dict | None) -> None:
+    if require_role(member)["role"] != "dm":
+        raise OnlyDmAddsMonstersException()
+
+
+def require_can_move(member: dict | None, token: dict) -> None:
+    member = require_role(member)
     if member["role"] == "dm":
-        return None
+        return
     if token["kind"] == "monster":
-        return "Only the DM can move monsters."
-    return None if token["owner"] == member["id"] else "You can only move your own token."
+        raise OnlyDmMovesMonstersException()
+    if token["owner"] != member["id"]:
+        raise OwnTokenOnlyException()
 
 
-def may_remove(member: dict | None) -> str | None:
-    if member is None:
-        return NO_ROLE
-    return None if member["role"] == "dm" else "Only the DM can remove tokens."
+def require_can_remove(member: dict | None) -> None:
+    if require_role(member)["role"] != "dm":
+        raise OnlyDmRemovesTokensException()
