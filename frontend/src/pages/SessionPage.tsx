@@ -129,11 +129,14 @@ function SessionPage() {
 
     async function moveToken(id: string, x: number, y: number) {
         if (!socket || !board) return;
+        const previous = tokens.find(t => t.id === id);
         const position = clampToBoard(board, x, y);
         setTokens(prev => prev.map(t => t.id === id ? { ...t, ...position } : t));
         try {
             await request(socket, 'move_token', { token_id: id, ...position });
         } catch (error) {
+            // Put it back where the server still has it (e.g. someone took that space first).
+            if (previous) setTokens(prev => prev.map(t => t.id === id ? { ...t, x: previous.x, y: previous.y } : t));
             showError(error);
         }
     }

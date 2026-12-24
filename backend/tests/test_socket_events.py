@@ -122,18 +122,19 @@ async def test_simultaneous_moves_are_all_saved(new_player, redis):
     session_id = await dm.create()
     player = await new_player()
     await player.join(session_id)
-    first, second = await dm.add_goblin(0, 0), await dm.add_goblin(0, 0)
+    # On separate rows, so they never collide.
+    first, second = await dm.add_goblin(0.5, 0.5), await dm.add_goblin(0.5, 3.5)
 
     store = SessionStore(redis)
     for step in range(1, 21):
-        position = step / 20
+        x = 0.5 + step * 0.5
         acks = await asyncio.gather(
-            dm.call("move_token", {"token_id": first["id"], "x": position, "y": position}),
-            player.call("move_token", {"token_id": second["id"], "x": position, "y": position}),
+            dm.call("move_token", {"token_id": first["id"], "x": x, "y": 0.5}),
+            player.call("move_token", {"token_id": second["id"], "x": x, "y": 3.5}),
         )
         assert all(ack["ok"] for ack in acks)
         saved = {t["id"]: (t["x"], t["y"]) for t in await store.list_tokens(session_id)}
-        assert saved == {first["id"]: (position, position), second["id"]: (position, position)}
+        assert saved == {first["id"]: (x, 0.5), second["id"]: (x, 3.5)}
 
 
 async def test_leaving_updates_the_count_and_revokes_access(new_player):

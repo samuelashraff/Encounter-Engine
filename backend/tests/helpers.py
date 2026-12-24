@@ -8,13 +8,13 @@ import socketio
 # Monsters as the D&D 5e GraphQL API returns them.
 RAW_MONSTERS = [
     {"index": "goblin", "name": "Goblin", "image": "/api/images/monsters/goblin.png",
-     "hit_points": 7, "type": "humanoid", "challenge_rating": 0.25},
+     "hit_points": 7, "type": "humanoid", "challenge_rating": 0.25, "size": "Small"},
     {"index": "aboleth", "name": "Aboleth", "image": None,
-     "hit_points": 135, "type": "aberration", "challenge_rating": 10},
+     "hit_points": 135, "type": "aberration", "challenge_rating": 10, "size": "Large"},
 ]
 
 GOBLIN = {"index": "goblin", "name": "Goblin", "image": "/api/images/monsters/goblin.png",
-          "hp": 7, "type": "humanoid", "cr": 0.25}
+          "hp": 7, "type": "humanoid", "cr": 0.25, "size": "small"}
 
 
 def client_factory(handler):
