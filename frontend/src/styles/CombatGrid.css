@@ -1,8 +1,72 @@
 /* The Konva stage is sized to this element (ResizeObserver), so it must have a real size. */
 .combatgrid-root {
+  position: relative;
   height: 100%;
   width: 100%;
   overflow: hidden;
   cursor: grab; /* drag empty space to pan */
 }
 .combatgrid-root:active { cursor: grabbing; }
+
+/* Shown only while a token is being dragged. Hit-testing uses its rectangle, so it doesn't
+   need pointer events (and mustn't take them from the drag). */
+.board-trash {
+  position: absolute;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  width: 300px;
+  max-width: calc(100% - 32px);
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border: 2px dashed var(--mui-palette-error-light);
+  border-radius: 12px;
+  background: rgb(var(--mui-palette-error-lightChannel) / 0.12);
+  color: var(--mui-palette-text-primary);
+  font-weight: 600;
+  pointer-events: none;
+  transition: background 0.15s;
+}
+.board-trash svg {
+  color: var(--mui-palette-error-light);
+}
+.board-trash.is-over {
+  border-style: solid;
+  background: rgb(var(--mui-palette-error-lightChannel) / 0.28);
+}
+
+.board-zoom {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  align-items: center;
+  background: var(--mui-palette-background-paper);
+  border: 1px solid var(--mui-palette-divider);
+  border-radius: 10px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  cursor: default;
+}
+.board-zoom-level {
+  width: 52px;
+  text-align: center;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--mui-palette-text-secondary);
+}
+.board-zoom-divider {
+  width: 1px;
+  height: 24px;
+  background: var(--mui-palette-divider);
+}
+
+/* On narrow screens the zoom controls take the bottom edge, so the drop zone goes on top. */
+@media (max-width: 899.95px) {
+  .board-trash {
+    bottom: auto;
+    top: 16px;
+  }
+}

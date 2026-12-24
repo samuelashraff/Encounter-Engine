@@ -1,0 +1,13 @@
+/* Below the top bar: the monster panel on the left, the board filling the rest. */
+.session-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.session-board {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  overflow: hidden;
+}

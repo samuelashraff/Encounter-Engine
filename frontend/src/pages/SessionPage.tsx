@@ -1,11 +1,13 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import Header from '../components/Header';
-import BoardArea from '../components/BoardArea';
+import SessionHeader from '../components/SessionHeader';
+import MonsterPanel from '../components/MonsterPanel';
+import CombatGrid from '../components/CombatGrid';
 import { useSocket } from '../context/useSocket';
 import { useSnackbar } from '../context/useSnackbar';
 import type { BoardSize, ServerToClientEvents, Token } from '../types/events';
 import { errorMessage, request } from '../utils/socketRequest';
+import '../styles/SessionPage.css';
 
 /** Keep a position on the board (in grid squares); the server rejects anything off it. */
 function clampToBoard(board: BoardSize, x: number, y: number) {
@@ -16,7 +18,7 @@ function clampToBoard(board: BoardSize, x: number, y: number) {
 }
 
 function SessionPage() {
-    const { sessionId } = useParams<{ sessionId: string }>();
+    const { sessionId = '' } = useParams<{ sessionId: string }>();
     const navigate = useNavigate();
     const { socket } = useSocket();
     const showSnackbar = useSnackbar();
@@ -82,6 +84,9 @@ function SessionPage() {
             socket.off('token_removed', onTokenRemoved);
             socket.off('players_changed', onPlayersChanged);
             socket.off('connect', join);
+            // However we leave the page (the Leave menu item, the logo, the back button), stop
+            // counting as a player here. The server also drops us when the socket disconnects.
+            request(socket, 'leave_session', {}).catch(() => {});
         };
     }, [socket, sessionId, navigate, showSnackbar]);
 
@@ -117,34 +122,34 @@ function SessionPage() {
         }
     }
 
-    async function handleLeaveSession() {
-        if (socket) {
-            try {
-                await request(socket, 'leave_session', {});
-            } catch {
-                // Leave the page regardless; the server also drops us when the socket disconnects.
-            }
-        }
+    // Leaving the page sends leave_session (see the effect's cleanup above).
+    function handleLeaveSession() {
         showSnackbar('You have left the session.');
         navigate('/');
     }
 
     return (
         <div className='app-root'>
-            <Header
-                onLeaveSession={handleLeaveSession}
-                showLeaveButton={true}
-            />
-            <BoardArea
-                board={board}
-                tokens={tokens}
-                onAddToken={addToken}
-                onMoveToken={moveToken}
-                onRemoveToken={removeToken}
+            <SessionHeader
                 sessionId={sessionId}
-                sessionTitle={sessionTitle}
+                title={sessionTitle}
                 numPlayers={numPlayers}
+                onLeave={handleLeaveSession}
             />
+            <div className="session-body">
+                <MonsterPanel />
+                <main className="session-board">
+                    {board && (
+                        <CombatGrid
+                            board={board}
+                            tokens={tokens}
+                            onPlaceMonster={addToken}
+                            onMoveToken={moveToken}
+                            onRemoveToken={removeToken}
+                        />
+                    )}
+                </main>
+            </div>
         </div>
     );
 }

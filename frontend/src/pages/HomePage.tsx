@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Box, Modal, Backdrop } from '@mui/material';
-import Header from '../components/Header';
+import TopBar from '../components/TopBar';
 import SessionSignUpForm from '../components/SessionSignUpForm';
 import { useSocket } from '../context/useSocket';
 import { useSnackbar } from '../context/useSnackbar';
@@ -40,7 +40,9 @@ function HomePage() {
 
     return (
         <div className='app-root'>
-            <Header showLeaveButton={false} />
+            <TopBar>
+                <span className="topbar-wordmark">Encounter Engine</span>
+            </TopBar>
             <Modal
                 open={true}
                 closeAfterTransition
