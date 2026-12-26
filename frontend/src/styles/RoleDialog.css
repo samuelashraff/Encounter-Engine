@@ -4,6 +4,13 @@
   color: var(--mui-palette-text-secondary);
 }
 
+/* Max and current HP side by side. */
+.role-dialog-hp {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
 .role-option-text {
   display: flex;
   flex-direction: column;

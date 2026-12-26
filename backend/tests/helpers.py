@@ -17,6 +17,10 @@ GOBLIN = {"index": "goblin", "name": "Goblin", "image": "/api/images/monsters/go
           "hp": 7, "type": "humanoid", "cr": 0.25, "size": "small"}
 
 
+# What a player joins with when a test doesn't care about their HP.
+PLAYER_HP = {"max_hp": 20, "current_hp": 20}
+
+
 def error(code: str) -> dict:
     """The reply to a request that failed with the given error code (see exceptions.py)."""
     return {"ok": False, "error": {"code": code}}

@@ -1,0 +1,101 @@
+.token-popup {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.token-popup-name {
+  margin: 0;
+  font: var(--mui-font-h6);
+  font-size: 1.05rem;
+  overflow-wrap: anywhere;
+}
+.token-popup-meta {
+  margin: 2px 0 0;
+  font-size: 0.8125rem;
+  color: var(--mui-palette-text-secondary);
+  text-transform: capitalize;
+}
+
+.token-popup-hp {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.token-popup-hp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.token-popup-hp-value {
+  font-size: 1.5rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.token-popup-hp-max {
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--mui-palette-text-secondary);
+}
+
+/* Healthy / Bloodied / Down / HP not set */
+.token-popup-status {
+  flex: none;
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--mui-palette-divider);
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--mui-palette-text-secondary);
+}
+.token-popup-status.is-healthy {
+  color: var(--mui-palette-success-light);
+}
+.token-popup-status.is-bloodied,
+.token-popup-status.is-down {
+  color: var(--mui-palette-error-light);
+  border-color: var(--mui-palette-error-light);
+}
+
+.token-popup-note {
+  font-size: 0.75rem;
+  color: var(--mui-palette-text-secondary);
+  text-align: right;
+}
+
+/* The amount slider, with Damage and Heal underneath. */
+.token-popup-change {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.token-popup-amount {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 0.8125rem;
+  color: var(--mui-palette-text-secondary);
+}
+.token-popup-amount-value {
+  font-size: 1.125rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--mui-palette-text-primary);
+}
+.token-popup-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+/* Current, Max, Save on one row. */
+.token-popup-set {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.token-popup-set > :not(button) {
+  flex: 1;
+  min-width: 0;
+}

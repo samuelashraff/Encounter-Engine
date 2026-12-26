@@ -17,12 +17,28 @@ export interface SessionInfo extends BoardSize {
 /** Where a token is: the combat board, or the starting area above it (see backend/board.py). */
 export type Zone = 'board' | 'bench';
 
+/** A token's hit points, for those allowed to see them. */
+export interface HitPoints {
+    current: number;
+    max: number;
+}
+
+/** All players learn about a monster's HP: whether it's down (at 0). */
+export interface HiddenHitPoints {
+    down: boolean;
+}
+
 /** x/y are in grid squares, within the token's zone, and mark the token's centre. */
 interface TokenBase {
     id: string;
     x: number;
     y: number;
     zone: Zone;
+    /**
+     * The DM gets every token's HitPoints; players get players' HitPoints but only
+     * HiddenHitPoints for monsters (the server decides). null: no HP set yet.
+     */
+    hp: HitPoints | HiddenHitPoints | null;
 }
 
 export interface MonsterToken extends TokenBase {
@@ -69,9 +85,10 @@ export interface PlayersState {
 export type ErrorCode =
     | 'invalid_request'
     | 'session_not_found' | 'session_expired' | 'not_in_session'
-    | 'dm_taken' | 'name_required'
+    | 'dm_taken' | 'name_required' | 'hp_required'
     | 'no_role' | 'only_dm_adds_monsters' | 'only_dm_moves_monsters' | 'own_token_only'
-    | 'only_dm_removes_tokens'
+    | 'only_dm_removes_tokens' | 'only_dm_edits_monster_hp' | 'own_hp_only'
+    | 'hp_out_of_range' | 'hp_not_set'
     | 'off_board' | 'space_taken' | 'starting_area_players_only' | 'token_not_found'
     | 'unknown_monster' | 'catalog_loading'
     | 'internal_error';
@@ -91,7 +108,9 @@ export interface SessionState extends PlayersState {
     you: Member | null;
 }
 
-export type ChooseRolePayload = { role: 'dm' } | { role: 'player'; name: string };
+export type ChooseRolePayload =
+    | { role: 'dm' }
+    | { role: 'player'; name: string; max_hp: number; current_hp: number };
 
 export interface ClientToServerEvents {
     create_session: (payload: { title: string }, ack: (res: Ack<{ session: SessionInfo }>) => void) => void;
@@ -101,12 +120,16 @@ export interface ClientToServerEvents {
     move_token: (payload: { token_id: string; x: number; y: number; zone: Zone }, ack: (res: Ack) => void) => void;
     remove_token: (payload: { token_id: string }, ack: (res: Ack) => void) => void;
     choose_role: (payload: ChooseRolePayload, ack: (res: Ack<{ you: Member }>) => void) => void;
+    /** Damage (negative delta) or heal; HP stays between 0 and max. */
+    change_hp: (payload: { token_id: string; delta: number }, ack: (res: Ack<{ hp: HitPoints }>) => void) => void;
+    set_hp: (payload: { token_id: string; current: number; max: number }, ack: (res: Ack<{ hp: HitPoints }>) => void) => void;
 }
 
 export interface ServerToClientEvents {
     token_added: (token: Token) => void;
     token_moved: (payload: { token_id: string; x: number; y: number; zone: Zone }) => void;
     token_removed: (payload: { token_id: string }) => void;
+    hp_changed: (payload: { token_id: string; hp: HitPoints | HiddenHitPoints }) => void;
     players_changed: (payload: PlayersState) => void;
 }
 

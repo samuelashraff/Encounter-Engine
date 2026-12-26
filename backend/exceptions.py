@@ -59,6 +59,11 @@ class NameRequiredException(AppException):
     code = "name_required"
 
 
+class HpRequiredException(AppException):
+    """Players need their character's max and current HP."""
+    code = "hp_required"
+
+
 # --- permissions (see permissions.py) ---------------------------------------------------------
 
 class PermissionDeniedException(AppException):
@@ -85,6 +90,14 @@ class OnlyDmRemovesTokensException(PermissionDeniedException):
     code = "only_dm_removes_tokens"
 
 
+class OnlyDmEditsMonsterHpException(PermissionDeniedException):
+    code = "only_dm_edits_monster_hp"
+
+
+class OwnHpOnlyException(PermissionDeniedException):
+    code = "own_hp_only"
+
+
 # --- the board ------------------------------------------------------------------------------
 
 class OffBoardException(AppException):
@@ -101,6 +114,18 @@ class StartingAreaIsForPlayersException(AppException):
 
 class TokenNotFoundException(AppException):
     code = "token_not_found"
+
+
+# --- hit points -----------------------------------------------------------------------------
+
+class HpOutOfRangeException(AppException):
+    """Current HP must be between 0 and max HP."""
+    code = "hp_out_of_range"
+
+
+class HpNotSetException(AppException):
+    """The token has no HP to change yet (set it first)."""
+    code = "hp_not_set"
 
 
 # --- monsters -------------------------------------------------------------------------------

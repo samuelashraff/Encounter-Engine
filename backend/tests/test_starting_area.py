@@ -4,7 +4,7 @@ import json
 
 from board import BENCH_SLOTS, spot_for_new_player
 from store import SessionStore
-from tests.helpers import error
+from tests.helpers import PLAYER_HP, error
 
 OFF_BOARD = error("off_board")
 TAKEN = error("space_taken")
@@ -13,7 +13,8 @@ TAKEN = error("space_taken")
 async def join_as(new_player, session_id: str, role: str, name: str | None = None):
     someone = await new_player()
     await someone.join(session_id)
-    ack = await someone.call("choose_role", {"role": role} if name is None else {"role": role, "name": name})
+    payload = {"role": role} if name is None else {"role": role, "name": name, **PLAYER_HP}
+    ack = await someone.call("choose_role", payload)
     assert ack["ok"], ack
     return someone, ack["you"]
 

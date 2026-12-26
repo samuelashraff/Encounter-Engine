@@ -86,8 +86,11 @@ async def test_token_lifecycle_uses_server_side_monster_data(new_player):
     token = await dm.add_goblin(0.25, 0.75)
     assert re.fullmatch(r"[0-9a-f]{12}", token["id"])
     assert token == {"id": token["id"], "kind": "monster", "monster": GOBLIN,
-                     "x": 0.25, "y": 0.75, "zone": "board"}
-    assert await player.wait_for("token_added") == token
+                     "x": 0.25, "y": 0.75, "zone": "board", "hp": {"current": 7, "max": 7}}
+    # Players only learn whether a monster is down, not its HP (see test_hp.py).
+    goblin_without_hp = {k: v for k, v in GOBLIN.items() if k != "hp"}
+    assert await player.wait_for("token_added") == {**token, "monster": goblin_without_hp,
+                                                    "hp": {"down": False}}
 
     assert (await dm.call("move_token", {"token_id": token["id"], "x": 0.5, "y": 0.6}))["ok"]
     assert await player.wait_for("token_moved") == {
