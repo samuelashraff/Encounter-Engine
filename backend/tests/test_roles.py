@@ -2,11 +2,11 @@
 player with a character name. The choice sticks to the player for the whole session."""
 import asyncio
 import json
-from tests.helpers import error
+from tests.helpers import PLAYER_HP, error
 
 
 async def choose(someone, role: str, name: str | None = None) -> dict:
-    payload = {"role": role} if name is None else {"role": role, "name": name}
+    payload = {"role": role} if name is None else {"role": role, "name": name, **PLAYER_HP}
     return await someone.call("choose_role", payload)
 
 

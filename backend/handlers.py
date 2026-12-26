@@ -17,8 +17,13 @@ served) or a player with a character name. Whoever creates a session is not auto
 DM. The choice is kept per player for the whole session, and decides what they may do with
 tokens (permissions.py).
 
-Server -> room broadcasts: token_added, token_moved, token_removed, players_changed (the player
-count and the cast: who's the DM, who plays whom, and who is connected).
+Hit points: the DM sees every token's HP; players see every player's HP, but of a monster
+only whether it's down. That's enforced here, not just on screen: each socket is also in one
+of two rooms for its session, the DM's or the table's, and anything carrying HP is sent to each
+in the form it may see. Monster HP numbers never reach players' browsers.
+
+Server -> room broadcasts: token_added, token_moved, token_removed, hp_changed, players_changed
+(the player count and the cast: who's the DM, who plays whom, and who is connected).
 """
 import asyncio
 import functools
@@ -28,17 +33,19 @@ import weakref
 from pydantic import ValidationError
 from socketio.exceptions import ConnectionRefusedError
 
-from models import (AddToken, ChooseRole, ConnectAuth, CreateSession, JoinSession, LeaveSession,
-                    MoveToken, RemoveToken)
+from models import (AddToken, ChangeHp, ChooseRole, ConnectAuth, CreateSession, JoinSession,
+                    LeaveSession, MoveToken, RemoveToken, SetHp)
 from board import in_zone, is_free, spot_for_new_player, token_squares
-from exceptions import (AppException, CatalogLoadingException, InvalidRequestException,
-                    NameRequiredException, NotInSessionException, OffBoardException,
-                    SessionExpiredException, SessionNotFoundException, SpaceTakenException,
-                    StartingAreaIsForPlayersException, TokenNotFoundException,
-                    UnknownMonsterException)
+from exceptions import (AppException, CatalogLoadingException, HpNotSetException,
+                        HpOutOfRangeException, HpRequiredException, InvalidRequestException,
+                        NameRequiredException, NotInSessionException, OffBoardException,
+                        SessionExpiredException, SessionNotFoundException, SpaceTakenException,
+                        StartingAreaIsForPlayersException, TokenNotFoundException,
+                        UnknownMonsterException)
 from monsters import MonsterCatalog
-from permissions import require_can_add_monster, require_can_move, require_can_remove
-from store import SessionStore
+from permissions import (require_can_add_monster, require_can_edit_hp, require_can_move,
+                         require_can_remove)
+from store import SessionStore, public_member
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -54,6 +61,33 @@ def parse(model, data):
         first = exc.errors()[0]
         field = ".".join(str(part) for part in first["loc"]) or "request"
         raise InvalidRequestException(f"{field}: {first['msg']}") from None
+
+
+def shown_hp(token: dict, to_dm: bool) -> dict | None:
+    """A token's HP as a viewer may see it: the DM sees everything, players see every player's
+    {current, max} but only whether a monster is down."""
+    hp = token.get("hp")
+    if hp is None or to_dm or token["kind"] == "player":
+        return hp
+    return {"down": hp["current"] <= 0}
+
+
+def shown_token(token: dict, to_dm: bool) -> dict:
+    """A token as a viewer may see it. For players, a monster's catalog entry loses its "hp"
+    (the monster's max HP) too, so nothing about a monster's HP reaches them but "down"."""
+    shown = {**token, "hp": shown_hp(token, to_dm)}
+    if not to_dm and token["kind"] == "monster":
+        shown["monster"] = {k: v for k, v in token["monster"].items() if k != "hp"}
+    return shown
+
+
+def dm_room(session_id: str) -> str:
+    return f"{session_id}:dm"
+
+
+def table_room(session_id: str) -> str:
+    """Everyone in the session except the DM (players, and anyone yet to choose a role)."""
+    return f"{session_id}:table"
 
 
 def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
@@ -130,8 +164,31 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
             # `owner` is the member's public id (never their player_id).
             token = {"id": store.new_token_id(), "kind": "player", "owner": member["id"],
                      "name": member["name"]}
-            await store.add_token(session_id, token, x, y, zone)
-        await sio.emit("token_added", {**token, "x": x, "y": y, "zone": zone}, room=session_id)
+            hp = member.get("start_hp")  # what they joined with (None for older members)
+            await store.add_token(session_id, token, x, y, zone, hp)
+        await broadcast_token_added(session_id, {**token, "x": x, "y": y, "zone": zone, "hp": hp})
+
+    async def broadcast_token_added(session_id: str, token: dict) -> None:
+        await sio.emit("token_added", shown_token(token, True), room=dm_room(session_id))
+        await sio.emit("token_added", shown_token(token, False), room=table_room(session_id))
+
+    async def broadcast_hp(session_id: str, token: dict, hp: dict) -> None:
+        for to_dm, room in ((True, dm_room(session_id)), (False, table_room(session_id))):
+            shown = shown_hp({**token, "hp": hp}, to_dm)
+            await sio.emit("hp_changed", {"token_id": token["id"], "hp": shown}, room=room)
+
+    async def assign_view(sid, session_id: str) -> None:
+        """Put the socket in the room for what it may see: the DM's (all HP) or the table's."""
+        member = await member_of(sid, session_id)
+        is_dm = member is not None and member["role"] == "dm"
+        await sio.leave_room(sid, table_room(session_id) if is_dm else dm_room(session_id))
+        await sio.enter_room(sid, dm_room(session_id) if is_dm else table_room(session_id))
+
+    async def require_token(session_id: str, token_id: str) -> dict:
+        token = next((t for t in await store.list_tokens(session_id) if t["id"] == token_id), None)
+        if token is None:
+            raise TokenNotFoundException()
+        return token
 
     async def players_state(session_id: str) -> dict:
         return {"num_players": await store.player_count(session_id),
@@ -146,6 +203,7 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
         await store.add_presence(session_id, state["player_id"])
         await sio.enter_room(sid, session_id)
         await sio.save_session(sid, {**state, "session_id": session_id})
+        await assign_view(sid, session_id)
         await broadcast_players(session_id, skip_sid=sid)
 
     async def leave_current(sid):
@@ -154,18 +212,21 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
         if session_id is None:
             return
         await sio.save_session(sid, {"player_id": state["player_id"]})
-        await sio.leave_room(sid, session_id)
+        for room in (session_id, dm_room(session_id), table_room(session_id)):
+            await sio.leave_room(sid, room)
         remaining = await store.remove_presence(session_id, state["player_id"])
         if remaining > 0:
             await broadcast_players(session_id)
 
     async def session_state(session_id: str, player_id: str) -> dict:
+        member = await store.get_member(session_id, player_id)
+        to_dm = member is not None and member["role"] == "dm"
         return {
             "session": await store.get_session(session_id),
-            "tokens": await store.list_tokens(session_id),
+            "tokens": [shown_token(t, to_dm) for t in await store.list_tokens(session_id)],
             **await players_state(session_id),
             # This player's role ({id, role, name}), or None until they choose one.
-            "you": await store.get_member(session_id, player_id),
+            "you": public_member(member) if member else None,
         }
 
     # --- connection -----------------------------------------------------------------------
@@ -201,6 +262,7 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
             await leave_current(sid)
             await enter(sid, request.session_id)
         player_id = (await sio.get_session(sid))["player_id"]
+        await assign_view(sid, request.session_id)  # their role may have changed in another tab
         await ensure_player_token(request.session_id, player_id)
         return ok(**await session_state(request.session_id, player_id))
 
@@ -214,17 +276,25 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
     async def choose_role(sid, data):
         request = parse(ChooseRole, data)
         session_id = (await require_session(sid))["id"]
-        if request.role == "player" and not request.name:
-            raise NameRequiredException()
+        name = start_hp = None
+        if request.role == "player":
+            if not request.name:
+                raise NameRequiredException()
+            if request.max_hp is None or request.current_hp is None:
+                raise HpRequiredException()
+            if request.current_hp > request.max_hp:
+                raise HpOutOfRangeException()
+            name, start_hp = request.name, {"current": request.current_hp, "max": request.max_hp}
         player_id = (await sio.get_session(sid))["player_id"]
 
         # Raises DmTakenException if someone else is the DM. If this player already had a role
         # (e.g. they chose in another tab), their earlier choice stands.
-        if await store.claim_role(session_id, player_id, request.role,
-                                  request.name if request.role == "player" else None):
+        joined = await store.claim_role(session_id, player_id, request.role, name, start_hp)
+        await assign_view(sid, session_id)
+        if joined:
             await broadcast_players(session_id)
             await ensure_player_token(session_id, player_id)
-        return ok(you=await store.get_member(session_id, player_id))
+        return ok(you=public_member(await store.get_member(session_id, player_id)))
 
     # --- tokens ---------------------------------------------------------------------------
 
@@ -242,14 +312,16 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
             raise UnknownMonsterException(request.monster_index)
 
         token = {"id": store.new_token_id(), "kind": "monster", "monster": monster}
+        # Monsters start at full health: the catalog's hit points.
+        hp = {"current": monster["hp"], "max": monster["hp"]} if monster.get("hp") else None
         async with board_lock(session_id):
             if not is_free(await store.list_tokens(session_id), "board", request.x, request.y,
                            token_squares(token)):
                 raise SpaceTakenException()
-            await store.add_token(session_id, token, request.x, request.y, "board")
-        placed = {**token, "x": request.x, "y": request.y, "zone": "board"}
-        await sio.emit("token_added", placed, room=session_id)
-        return ok(token=placed)
+            await store.add_token(session_id, token, request.x, request.y, "board", hp)
+        placed = {**token, "x": request.x, "y": request.y, "zone": "board", "hp": hp}
+        await broadcast_token_added(session_id, placed)
+        return ok(token=placed)  # only the DM can add monsters, so the full view
 
     @event("move_token")
     async def move_token(sid, data):
@@ -285,3 +357,31 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
         if await store.remove_token(session_id, request.token_id):
             await sio.emit("token_removed", {"token_id": request.token_id}, room=session_id)
         return ok()
+
+    # --- hit points -----------------------------------------------------------------------
+
+    @event("change_hp")
+    async def change_hp(sid, data):
+        request = parse(ChangeHp, data)
+        session_id = (await require_session(sid))["id"]
+        token = await require_token(session_id, request.token_id)
+        require_can_edit_hp(await member_of(sid, session_id), token)
+        hp = await store.change_hp(session_id, request.token_id, request.delta)
+        if hp is None:
+            raise HpNotSetException()
+        await broadcast_hp(session_id, token, hp)
+        return ok(hp=hp)  # whoever may change HP may see it
+
+    @event("set_hp")
+    async def set_hp(sid, data):
+        request = parse(SetHp, data)
+        if request.current > request.max:
+            raise HpOutOfRangeException()
+        session_id = (await require_session(sid))["id"]
+        token = await require_token(session_id, request.token_id)
+        require_can_edit_hp(await member_of(sid, session_id), token)
+        if not await store.set_hp(session_id, request.token_id, request.current, request.max):
+            raise TokenNotFoundException()
+        hp = {"current": request.current, "max": request.max}
+        await broadcast_hp(session_id, token, hp)
+        return ok(hp=hp)

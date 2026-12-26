@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { CircularProgress } from '@mui/material';
 import SessionHeader from '../components/SessionHeader';
@@ -7,6 +7,7 @@ import MonsterPanel from '../components/MonsterPanel';
 import CombatGrid, { type CombatGridHandle } from '../components/CombatGrid';
 import EmptyBoardHint from '../components/EmptyBoardHint';
 import RoleDialog from '../components/RoleDialog';
+import TokenPopup from '../components/TokenPopup';
 import { useSocket } from '../context/useSocket';
 import { useSnackbar } from '../context/useSnackbar';
 import type { BoardSize, CastMember, ChooseRolePayload, Member, ServerToClientEvents, Token, Zone } from '../types/events';
@@ -59,6 +60,11 @@ function SessionPage() {
     const offlineOwners = useMemo(() => new Set(players.filter(p => !p.online).map(p => p.id)), [players]);
     const grid = useRef<CombatGridHandle>(null);
 
+    // The token whose popup is open, and where on screen to show it.
+    const [selected, setSelected] = useState<{ tokenId: string; anchor: { top: number; left: number } } | null>(null);
+    const selectedToken = selected && tokens.find(t => t.id === selected.tokenId);
+    const closePopup = useCallback(() => setSelected(null), []);
+
     /** Pan the board to a member's token (from the cast list, or your own badge). */
     function findMember(memberId: string) {
         const tokenId = tokenByOwner.get(memberId);
@@ -83,6 +89,10 @@ function SessionPage() {
         };
         const onTokenRemoved: ServerToClientEvents['token_removed'] = ({ token_id }) => {
             setTokens(prev => prev.filter(t => t.id !== token_id));
+        };
+        // The server sends each of us the HP we may see (players: only whether a monster is down).
+        const onHpChanged: ServerToClientEvents['hp_changed'] = ({ token_id, hp }) => {
+            setTokens(prev => prev.map(t => t.id === token_id ? { ...t, hp } : t));
         };
         const onPlayersChanged: ServerToClientEvents['players_changed'] = ({ num_players, players }) => {
             setNumPlayers(num_players);
@@ -121,6 +131,7 @@ function SessionPage() {
         socket.on('token_added', onTokenAdded);
         socket.on('token_moved', onTokenMoved);
         socket.on('token_removed', onTokenRemoved);
+        socket.on('hp_changed', onHpChanged);
         socket.on('players_changed', onPlayersChanged);
         socket.on('connect', join);
         if (socket.connected) join(); // otherwise the 'connect' handler joins
@@ -130,6 +141,7 @@ function SessionPage() {
             socket.off('token_added', onTokenAdded);
             socket.off('token_moved', onTokenMoved);
             socket.off('token_removed', onTokenRemoved);
+            socket.off('hp_changed', onHpChanged);
             socket.off('players_changed', onPlayersChanged);
             socket.off('connect', join);
             // However we leave the page (the Leave menu item, the logo, the back button), stop
@@ -173,6 +185,20 @@ function SessionPage() {
         } catch (error) {
             showError(error);
         }
+    }
+
+    // HP changes wait for the server (it keeps HP between 0 and max) and throw its error, which
+    // the popup shows. Everyone else hears about it through hp_changed.
+    async function changeHp(tokenId: string, delta: number) {
+        if (!socket) return;
+        const { hp } = await request(socket, 'change_hp', { token_id: tokenId, delta });
+        setTokens(prev => prev.map(t => t.id === tokenId ? { ...t, hp } : t));
+    }
+
+    async function setHp(tokenId: string, current: number, max: number) {
+        if (!socket) return;
+        const { hp } = await request(socket, 'set_hp', { token_id: tokenId, current, max });
+        setTokens(prev => prev.map(t => t.id === tokenId ? { ...t, hp } : t));
     }
 
     // Throws with the server's message (e.g. someone else just took the DM role) for the dialog.
@@ -224,6 +250,8 @@ function SessionPage() {
                             onPlaceMonster={addToken}
                             onMoveToken={moveToken}
                             onRemoveToken={removeToken}
+                            onSelectToken={(tokenId, anchor) => setSelected({ tokenId, anchor })}
+                            onCameraMove={closePopup}
                         />
                     ) : (
                         <div className="session-board-status" role="status">
@@ -235,6 +263,18 @@ function SessionPage() {
                     {board && !tokens.some(t => t.zone === 'board') && <EmptyBoardHint sessionId={sessionId} forDm={isDm(you)} />}
                 </main>
             </div>
+            {selected && selectedToken && (
+                <TokenPopup
+                    // A fresh popup (and form) per token.
+                    key={selectedToken.id}
+                    token={selectedToken}
+                    anchor={selected.anchor}
+                    you={you}
+                    onChangeHp={(delta) => changeHp(selectedToken.id, delta)}
+                    onSetHp={(current, max) => setHp(selectedToken.id, current, max)}
+                    onClose={closePopup}
+                />
+            )}
             <RoleDialog
                 open={joinState.status === 'joined' && !you}
                 dmTaken={players.some(p => p.role === 'dm')}

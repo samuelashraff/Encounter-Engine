@@ -1,20 +1,49 @@
 import { useMemo } from 'react';
 import Konva from 'konva';
 import { alpha } from '@mui/material/styles';
-import { Image, Group, Circle, Text, Label, Tag } from 'react-konva';
+import { Image, Group, Circle, Text, Label, Tag, Rect, Line, Path } from 'react-konva';
 import useImage from 'use-image';
 import type { BoardSize, Token } from '../types/events';
 import type { Monster } from '../types/monster';
 import { theme } from '../theme';
 import { monsterImageUrl, monsterInitials } from '../utils/monster';
+import { healthOf } from '../utils/hp';
 import {
     BENCH, CELL_SIZE, type Footprint, clamp, landingAt, toPixels, tokenPixels, tokenSquares,
 } from '../utils/boardGeometry';
 
 const FONT_FAMILY = theme.typography.fontFamily;
 
+/** Laid over a token at 0 HP: darkened, with a red cross. `round` for initials discs. */
+function DownOverlay({ size, round }: { size: number; round: boolean }) {
+    const inset = size * 0.3;
+    const cross = { stroke: theme.palette.error.light, strokeWidth: 4, lineCap: 'round' as const, listening: false };
+    return (
+        <>
+            {round
+                ? <Circle x={size / 2} y={size / 2} radius={size / 2 - 2} fill="rgba(18, 18, 21, 0.6)" listening={false} />
+                : <Rect width={size} height={size} cornerRadius={4} fill="rgba(18, 18, 21, 0.6)" listening={false} />}
+            <Line points={[inset, inset, size - inset, size - inset]} {...cross} />
+            <Line points={[size - inset, inset, inset, size - inset]} {...cross} />
+        </>
+    );
+}
+
+// A droplet, in a 24 x 24 box (as in Material's water drop icon).
+const DROPLET = 'M12 2c-5.33 4.55-8 8.48-8 11.8 0 4.98 3.8 8.2 8 8.2s8-3.22 8-8.2c0-3.32-2.67-7.25-8-11.8z';
+
+/** At the top-right of a bloodied token (at or below half HP): a red badge with a droplet. */
+function BloodiedBadge({ size }: { size: number }) {
+    return (
+        <Group x={size - 6} y={6} listening={false}>
+            <Circle radius={10} fill={theme.palette.error.main} stroke={theme.palette.background.default} strokeWidth={2} />
+            <Path data={DROPLET} fill="#fff" scaleX={0.5} scaleY={0.5} x={-6} y={-6} />
+        </Group>
+    );
+}
+
 /** A disc with initials: player tokens, and monsters without a usable image. */
-function InitialsDisc({ text, size, ring }: { text: string; size: number; ring: string }) {
+function InitialsDisc({ text, size, ring, down }: { text: string; size: number; ring: string; down: boolean }) {
     return (
         <>
             <Circle
@@ -36,16 +65,24 @@ function InitialsDisc({ text, size, ring }: { text: string; size: number; ring: 
                 fontFamily={FONT_FAMILY}
                 fill={theme.palette.text.primary}
             />
+            {down && <DownOverlay size={size} round />}
         </>
     );
 }
 
 /** A monster: its image, or an initials disc (red ring) if it has none or the image fails. */
-function MonsterFace({ monster, size }: { monster: Monster; size: number }) {
+function MonsterFace({ monster, size, down }: { monster: Monster; size: number; down: boolean }) {
     const src = monsterImageUrl(monster);
     const [image, status] = useImage(src ?? '');
-    if (src && status !== 'failed') return <Image image={image} width={size} height={size} />;
-    return <InitialsDisc text={monsterInitials(monster.name)} size={size} ring={theme.palette.error.light} />;
+    if (src && status !== 'failed') {
+        return (
+            <>
+                <Image image={image} width={size} height={size} />
+                {down && <DownOverlay size={size} round={false} />}
+            </>
+        );
+    }
+    return <InitialsDisc text={monsterInitials(monster.name)} size={size} ring={theme.palette.error.light} down={down} />;
 }
 
 const NAME_STYLE = { fontSize: 13, fontStyle: 'bold', fontFamily: FONT_FAMILY, padding: 4 } as const;
@@ -76,10 +113,10 @@ function NameLabel({ name, size }: { name: string; size: number }) {
 }
 
 /** A player's character: initials disc with a blue ring and the name underneath. */
-function PlayerFace({ name, size }: { name: string; size: number }) {
+function PlayerFace({ name, size, down }: { name: string; size: number; down: boolean }) {
     return (
         <>
-            <InitialsDisc text={monsterInitials(name)} size={size} ring={theme.palette.board.player} />
+            <InitialsDisc text={monsterInitials(name)} size={size} ring={theme.palette.board.player} down={down} />
             <NameLabel name={name} size={size} />
         </>
     );
@@ -92,6 +129,8 @@ interface BoardTokenProps {
     dimmed?: boolean;
     /** Whether you may move it; if not, dragging it pans the board instead. */
     draggable?: boolean;
+    /** Clicked (not dragged): open its popup. */
+    onSelect: (token: Token) => void;
     onDragStart: () => void;
     /** Where the token would land if dropped now. */
     onDragMove: (token: Token, footprint: Footprint, evt: Event) => void;
@@ -100,9 +139,12 @@ interface BoardTokenProps {
 }
 
 /** A token on the board or in the starting area. Drag it to move it; it snaps when dropped. */
-export default function BoardToken({ token, board, dimmed = false, draggable = true, onDragStart, onDragMove, onDragEnd }: BoardTokenProps) {
+export default function BoardToken({ token, board, dimmed = false, draggable = true, onSelect, onDragStart, onDragMove, onDragEnd }: BoardTokenProps) {
     const squares = tokenSquares(token);
     const size = tokenPixels(token);
+    // Markers use what this viewer knows: players never see a monster as bloodied (see utils/hp).
+    const health = healthOf(token.hp);
+    const down = health === 'down';
     const position = toPixels(token.zone, token.x, token.y);
     const landingOf = (node: Konva.Node) => landingAt(board, node.x(), node.y(), squares);
 
@@ -115,6 +157,18 @@ export default function BoardToken({ token, board, dimmed = false, draggable = t
             offsetY={size / 2}
             opacity={dimmed ? 0.45 : 1}
             draggable={draggable}
+            // A click that wobbles a few pixels is still a click, not a drag.
+            dragDistance={4}
+            onClick={() => onSelect(token)}
+            onTap={() => onSelect(token)}
+            onMouseEnter={(e) => {
+                const container = e.target.getStage()?.container();
+                if (container) container.style.cursor = draggable ? 'grab' : 'pointer';
+            }}
+            onMouseLeave={(e) => {
+                const container = e.target.getStage()?.container();
+                if (container) container.style.cursor = '';
+            }}
             onDragStart={onDragStart}
             onDragMove={(e) => {
                 // Follow the pointer freely within the board and the starting area above it;
@@ -128,8 +182,9 @@ export default function BoardToken({ token, board, dimmed = false, draggable = t
             onDragEnd={(e) => onDragEnd(token, landingOf(e.target), e.target, e.evt)}
         >
             {token.kind === 'monster'
-                ? <MonsterFace monster={token.monster} size={size} />
-                : <PlayerFace name={token.name} size={size} />}
+                ? <MonsterFace monster={token.monster} size={size} down={down} />
+                : <PlayerFace name={token.name} size={size} down={down} />}
+            {health === 'bloodied' && <BloodiedBadge size={size} />}
         </Group>
     );
 }

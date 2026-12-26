@@ -1,7 +1,7 @@
 """What each role may do with tokens: the DM runs monsters and can move or remove anything;
 players move only their own token (anywhere); people without a role can only watch."""
 
-from tests.helpers import error
+from tests.helpers import PLAYER_HP, error
 
 NO_ROLE = error("no_role")
 DM_ADDS = error("only_dm_adds_monsters")
@@ -14,7 +14,7 @@ async def as_player(new_player, session_id: str, name: str):
     """A player in the session, and their token (which waits in the starting area)."""
     player = await new_player()
     await player.join(session_id)
-    you = (await player.call("choose_role", {"role": "player", "name": name}))["you"]
+    you = (await player.call("choose_role", {"role": "player", "name": name, **PLAYER_HP}))["you"]
     state = await player.join(session_id)
     token = next(t for t in state["tokens"] if t["kind"] == "player" and t["owner"] == you["id"])
     return player, token

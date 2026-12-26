@@ -50,6 +50,10 @@ interface CombatGridProps {
     onPlaceMonster: (monsterIndex: string, x: number, y: number) => void;
     onMoveToken: (id: string, x: number, y: number, zone: Zone) => void;
     onRemoveToken: (id: string) => void;
+    /** A token was clicked: show its popup at `anchor` (window coordinates, beside the token). */
+    onSelectToken: (id: string, anchor: { top: number; left: number }) => void;
+    /** The view moved (pan, zoom, a drag starting): anything placed beside a token is now off. */
+    onCameraMove: () => void;
     ref?: Ref<CombatGridHandle>;
 }
 
@@ -99,7 +103,9 @@ interface Target extends Footprint {
  * monster dragged in from the panel) the squares it would land on are highlighted, gold if it
  * can go there and red if not, and a drop zone for removing tokens appears.
  */
-export default function CombatGrid({ board, tokens, you, offlineOwners, onPlaceMonster, onMoveToken, onRemoveToken, ref }: CombatGridProps) {
+export default function CombatGrid({
+    board, tokens, you, offlineOwners, onPlaceMonster, onMoveToken, onRemoveToken, onSelectToken, onCameraMove, ref,
+}: CombatGridProps) {
     const showSnackbar = useSnackbar();
     const containerRef = useRef<HTMLDivElement>(null);
     const stageRef = useRef<Konva.Stage>(null);
@@ -132,6 +138,7 @@ export default function CombatGrid({ board, tokens, you, offlineOwners, onPlaceM
             const stage = stageRef.current;
             const token = tokens.find((t) => t.id === id);
             if (!stage || !token) return;
+            onCameraMove();
             const centre = toPixels(token.zone, token.x, token.y);
             const zoom = stage.scaleX();
             const position = { x: width / 2 - centre.x * zoom, y: height / 2 - centre.y * zoom };
@@ -142,7 +149,7 @@ export default function CombatGrid({ board, tokens, you, offlineOwners, onPlaceM
             }
             setFound({ id, key: Date.now() });
         },
-    }), [tokens, width, height]);
+    }), [tokens, width, height, onCameraMove]);
 
     /** Highlight where a dragged token (or monster from the panel) would land. */
     function showTarget(footprint: Footprint | null, kind: Token['kind'] = 'monster', ignoreId?: string) {
@@ -157,6 +164,7 @@ export default function CombatGrid({ board, tokens, you, offlineOwners, onPlaceM
     function zoomTo(level: number, focus: { x: number; y: number }) {
         const stage = stageRef.current;
         if (!stage) return;
+        onCameraMove();
         const oldZoom = stage.scaleX();
         const newZoom = clamp(level, MIN_ZOOM, MAX_ZOOM);
         const pointOnBoard = { x: (focus.x - stage.x()) / oldZoom, y: (focus.y - stage.y()) / oldZoom };
@@ -248,6 +256,17 @@ export default function CombatGrid({ board, tokens, you, offlineOwners, onPlaceM
             && point.x >= rect.left && point.x <= rect.right && point.y >= rect.top && point.y <= rect.bottom;
     }
 
+    // Clicked: tell the page where the token's top-right corner is on screen, for its popup.
+    function handleSelect(token: Token) {
+        const stage = stageRef.current;
+        const container = containerRef.current?.getBoundingClientRect();
+        if (!stage || !container) return;
+        const centre = toPixels(token.zone, token.x, token.y);
+        const half = tokenPixels(token) / 2;
+        const corner = stage.getAbsoluteTransform().point({ x: centre.x + half, y: centre.y - half });
+        onSelectToken(token.id, { top: container.top + corner.y, left: container.left + corner.x + 8 });
+    }
+
     function handleTokenDragMove(token: Token, footprint: Footprint, evt: Event) {
         setOverTrash(isOverTrash(evt));
         showTarget(footprint, token.kind, token.id);
@@ -292,7 +311,14 @@ export default function CombatGrid({ board, tokens, you, offlineOwners, onPlaceM
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
         >
-            <Stage ref={stageRef} width={width} height={height} draggable onWheel={handleWheel}>
+            <Stage
+                ref={stageRef}
+                width={width}
+                height={height}
+                draggable
+                onWheel={handleWheel}
+                onDragStart={onCameraMove} // panning, or a token drag bubbling up
+            >
                 {/* The board, its grid and the starting area never change during a drag, so they
                     get their own layer. */}
                 <Layer listening={false}>
@@ -365,6 +391,7 @@ export default function CombatGrid({ board, tokens, you, offlineOwners, onPlaceM
                             dimmed={token.kind === 'player' && offlineOwners.has(token.owner)}
                             // Tokens you can't move don't pick up: dragging them pans the board.
                             draggable={canMove(you, token)}
+                            onSelect={handleSelect}
                             onDragStart={() => setShowTrash(canRemove(you))}
                             onDragMove={handleTokenDragMove}
                             onDragEnd={handleTokenDragEnd}
@@ -403,7 +430,13 @@ export default function CombatGrid({ board, tokens, you, offlineOwners, onPlaceM
                 </Tooltip>
                 <span className="board-zoom-divider" aria-hidden="true" />
                 <Tooltip title="Fit board to screen">
-                    <IconButton aria-label="Fit board to screen" onClick={() => frameBoard(MIN_ZOOM, MAX_ZOOM)}>
+                    <IconButton
+                        aria-label="Fit board to screen"
+                        onClick={() => {
+                            onCameraMove();
+                            frameBoard(MIN_ZOOM, MAX_ZOOM);
+                        }}
+                    >
                         <FitScreenRounded fontSize="small" />
                     </IconButton>
                 </Tooltip>

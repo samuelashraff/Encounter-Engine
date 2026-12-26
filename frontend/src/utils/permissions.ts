@@ -14,6 +14,12 @@ export function canMove(you: Member | null, token: Token): boolean {
     return you.role === 'dm' || (token.kind === 'player' && token.owner === you.id);
 }
 
+/** The DM can change anyone's HP; a player only their own. */
+export function canEditHp(you: Member | null, token: Token): boolean {
+    if (!you) return false;
+    return you.role === 'dm' || (token.kind === 'player' && token.owner === you.id);
+}
+
 /** Removing tokens, and adding monsters, is the DM's job. */
 export const canRemove = isDm;
 export const canAddMonsters = isDm;

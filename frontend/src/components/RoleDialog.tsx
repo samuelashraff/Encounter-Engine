@@ -9,6 +9,7 @@ import PersonOutlineRounded from '@mui/icons-material/PersonOutlineRounded';
 import type { ChooseRolePayload, Role } from '../types/events';
 import { errorMessage } from '../utils/errors';
 import { getSavedCharacterName } from '../utils/characterName';
+import { MAX_HP, parseWholeNumber } from '../utils/hp';
 import '../styles/RoleDialog.css';
 
 const MAX_NAME_LENGTH = 30; // the server's limit
@@ -31,21 +32,36 @@ interface RoleDialogProps {
 export default function RoleDialog({ open, dmTaken, onChoose }: RoleDialogProps) {
     const [selected, setSelected] = useState<Role>('player');
     const [name, setName] = useState(getSavedCharacterName);
+    // Current HP follows max HP until it's edited (most characters start the fight unhurt).
+    const [maxHp, setMaxHp] = useState('');
+    const [currentHp, setCurrentHp] = useState<string | null>(null);
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
     // If someone else takes the DM role while this is open, only "player" is left.
     const role: Role = dmTaken ? 'player' : selected;
     const trimmed = name.trim();
-    const canSubmit = !submitting && (role === 'dm' || trimmed.length > 0);
+    const currentText = currentHp ?? maxHp;
+    const maxValue = parseWholeNumber(maxHp, 1, MAX_HP);
+    const currentValue = parseWholeNumber(currentText, 0, maxValue ?? MAX_HP);
+    const playerReady = trimmed.length > 0 && maxValue !== null && currentValue !== null;
+    const canSubmit = !submitting && (role === 'dm' || playerReady);
 
     async function handleSubmit(e: FormEvent) {
         e.preventDefault();
-        if (!canSubmit) return;
+        let choice: ChooseRolePayload;
+        if (role === 'dm') {
+            choice = { role: 'dm' };
+        } else if (playerReady && maxValue !== null && currentValue !== null) {
+            choice = { role: 'player', name: trimmed, max_hp: maxValue, current_hp: currentValue };
+        } else {
+            return;
+        }
+        if (submitting) return;
         setSubmitting(true);
         setError(null);
         try {
-            await onChoose(role === 'dm' ? { role: 'dm' } : { role: 'player', name: trimmed });
+            await onChoose(choice);
         } catch (err) {
             setError(errorMessage(err));
         } finally {
@@ -96,15 +112,38 @@ export default function RoleDialog({ open, dmTaken, onChoose }: RoleDialogProps)
                 )}
 
                 {role === 'player' && (
-                    <TextField
-                        label="Character name"
-                        placeholder="e.g. Thorin"
-                        fullWidth
-                        autoFocus
-                        value={name}
-                        onChange={(e) => setName(e.target.value)}
-                        slotProps={{ htmlInput: { maxLength: MAX_NAME_LENGTH } }}
-                    />
+                    <>
+                        <TextField
+                            label="Character name"
+                            placeholder="e.g. Thorin"
+                            fullWidth
+                            autoFocus
+                            value={name}
+                            onChange={(e) => setName(e.target.value)}
+                            slotProps={{ htmlInput: { maxLength: MAX_NAME_LENGTH } }}
+                        />
+                        <div className="role-dialog-hp">
+                            <TextField
+                                label="Max HP"
+                                placeholder="e.g. 30"
+                                value={maxHp}
+                                onChange={(e) => setMaxHp(e.target.value)}
+                                error={maxHp !== '' && maxValue === null}
+                                helperText={maxHp !== '' && maxValue === null ? `1 to ${MAX_HP}` : ' '}
+                                slotProps={{ htmlInput: { inputMode: 'numeric', maxLength: 4 } }}
+                            />
+                            <TextField
+                                label="Current HP"
+                                value={currentText}
+                                onChange={(e) => setCurrentHp(e.target.value)}
+                                error={currentText !== '' && currentValue === null}
+                                helperText={currentText !== '' && currentValue === null
+                                    ? (maxValue !== null ? `0 to ${maxValue}` : 'A whole number')
+                                    : ' '}
+                                slotProps={{ htmlInput: { inputMode: 'numeric', maxLength: 4 } }}
+                            />
+                        </div>
+                    </>
                 )}
 
                 {error && <Alert severity="error">{error}</Alert>}
