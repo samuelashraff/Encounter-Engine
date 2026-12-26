@@ -37,7 +37,9 @@ export default function TokenPopup({ token, anchor, you, onChangeHp, onSetHp, on
     const editable = canEditHp(you, token);
     const name = token.kind === 'monster' ? token.monster.name : token.name;
 
-    // Damage / heal amount, picked on a slider from 1 to the token's max HP.
+    // Damage or heal: picking one reveals a slider (red or green) for the amount, from 1 to
+    // the token's max HP, and a button to apply it.
+    const [change, setChange] = useState<'damage' | 'heal' | null>(null);
     const [amount, setAmount] = useState(1);
     // "Set HP" form: shown on request, or straight away if the token has no HP yet.
     const [setting, setSetting] = useState(false);
@@ -105,17 +107,24 @@ export default function TokenPopup({ token, anchor, you, onChangeHp, onSetHp, on
                     </div>
                 )}
 
-                {editable && known && (
+                {editable && known && change === null && (
+                    <div className="token-popup-actions">
+                        <Button variant="outlined" color="error" onClick={() => setChange('damage')}>Damage</Button>
+                        <Button variant="outlined" color="success" onClick={() => setChange('heal')}>Heal</Button>
+                    </div>
+                )}
+                {editable && known && change !== null && (
                     <div className="token-popup-change">
                         <div className="token-popup-amount">
-                            <span id="token-popup-amount-label">Amount</span>
-                            <span className="token-popup-amount-value">{amountValue}</span>
+                            <span id="token-popup-amount-label">{change === 'damage' ? 'Damage' : 'Heal'}</span>
+                            <span className={`token-popup-amount-value is-${change}`}>{amountValue}</span>
                         </div>
                         <Slider
                             value={amountValue}
                             min={1}
                             max={amountMax}
                             step={1}
+                            color={change === 'damage' ? 'error' : 'success'}
                             onChange={(_e, value) => setAmount(value as number)}
                             // The mouse wheel nudges it by one, for precise amounts on a big range.
                             onWheel={(e) => setAmount(Math.min(amountMax, Math.max(1, amountValue + (e.deltaY < 0 ? 1 : -1))))}
@@ -124,21 +133,19 @@ export default function TokenPopup({ token, anchor, you, onChangeHp, onSetHp, on
                             sx={{ mx: 1, width: 'auto' }}
                         />
                         <div className="token-popup-actions">
-                            <Button
-                                variant="contained"
-                                color="error"
-                                disabled={busy}
-                                onClick={() => run(() => onChangeHp(-amountValue))}
-                            >
-                                Damage
+                            <Button color="inherit" disabled={busy} onClick={() => setChange(null)} sx={{ color: 'text.secondary' }}>
+                                Cancel
                             </Button>
                             <Button
-                                variant="outlined"
-                                color="success"
+                                variant="contained"
+                                color={change === 'damage' ? 'error' : 'success'}
                                 disabled={busy}
-                                onClick={() => run(() => onChangeHp(amountValue))}
+                                onClick={() => run(
+                                    () => onChangeHp(change === 'damage' ? -amountValue : amountValue),
+                                    () => setChange(null),
+                                )}
                             >
-                                Heal
+                                {`${change === 'damage' ? 'Deal' : 'Heal'} ${amountValue} ${amountValue === 1 ? 'hit point' : 'hit points'}`}
                             </Button>
                         </div>
                     </div>

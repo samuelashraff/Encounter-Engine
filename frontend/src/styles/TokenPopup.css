@@ -64,7 +64,7 @@
   text-align: right;
 }
 
-/* The amount slider, with Damage and Heal underneath. */
+/* After choosing Damage or Heal: the amount, its slider, then Cancel and the apply button. */
 .token-popup-change {
   display: flex;
   flex-direction: column;
@@ -82,6 +82,12 @@
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--mui-palette-text-primary);
+}
+.token-popup-amount-value.is-damage {
+  color: var(--mui-palette-error-light);
+}
+.token-popup-amount-value.is-heal {
+  color: var(--mui-palette-success-light);
 }
 .token-popup-actions {
   display: grid;
