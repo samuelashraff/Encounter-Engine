@@ -41,14 +41,29 @@ def client_factory(handler):
     return factory
 
 
+# What test accounts sign up with (it meets the password rule).
+PASSWORD = "dragons4ever"
+
+
+async def sign_up(server_url: str, display_name: str = "Mira") -> tuple[dict, str]:
+    """A new account with a unique email: returns its user and login token (the cookie)."""
+    async with httpx.AsyncClient(base_url=server_url) as client:
+        response = await client.post("/auth/signup", json={
+            "email": f"{uuid.uuid4().hex[:12]}@example.com", "password": PASSWORD, "display_name": display_name})
+    assert response.status_code == 201, response.text
+    return response.json()["user"], response.cookies["ee_login"]
+
+
 class Player:
     """A Socket.IO client (one browser tab) that records every broadcast it receives.
 
-    Tabs created with the same player_id behave like the same browser: same player.
+    Tabs created with the same player_id behave like the same browser: same player. A player
+    with a login token is logged in (creating sessions and being the DM need that).
     """
 
-    def __init__(self, player_id: str | None = None):
+    def __init__(self, player_id: str | None = None, login_token: str | None = None):
         self.player_id = player_id or str(uuid.uuid4())
+        self.login_token = login_token
         self.sio = socketio.AsyncClient(reconnection=False)
         self.events: list[tuple[str, object]] = []
 
@@ -57,7 +72,10 @@ class Player:
             self.events.append((event, data))
 
     async def connect(self, url: str):
-        await self.sio.connect(url, transports=["websocket"], auth={"player_id": self.player_id})
+        # Browsers send the login cookie with the socket's connection request.
+        headers = {"Cookie": f"ee_login={self.login_token}"} if self.login_token else {}
+        await self.sio.connect(url, transports=["websocket"], auth={"player_id": self.player_id},
+                               headers=headers)
 
     async def call(self, event: str, data: dict | None = None) -> dict:
         """Emit an event and return the server's acknowledgement."""

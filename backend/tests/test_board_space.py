@@ -31,7 +31,7 @@ def test_tokens_from_before_sizes_take_one_square():
 
 
 async def test_cannot_place_on_an_occupied_square(new_player):
-    dm = await new_player()
+    dm = await new_player(account=True)
     await dm.create_as_dm()
     await dm.add_goblin(2.5, 2.5)
 
@@ -41,7 +41,7 @@ async def test_cannot_place_on_an_occupied_square(new_player):
 
 
 async def test_large_creatures_block_all_their_squares(new_player):
-    dm = await new_player()
+    dm = await new_player(account=True)
     await dm.create_as_dm()
     # The Aboleth is Large: centred on a grid intersection, it covers the 2x2 squares around it.
     ack = await dm.call("add_token", {"monster_index": "aboleth", "x": 4, "y": 4})
@@ -54,7 +54,7 @@ async def test_large_creatures_block_all_their_squares(new_player):
 
 
 async def test_cannot_move_onto_another_token(new_player, store):
-    dm = await new_player()
+    dm = await new_player(account=True)
     session_id = await dm.create_as_dm()
     first = await dm.add_goblin(1.5, 1.5)
     second = await dm.add_goblin(5.5, 5.5)
@@ -80,7 +80,7 @@ async def test_simultaneous_drops_on_the_same_square_only_place_one(new_player, 
 
     monkeypatch.setattr(Board, "list_tokens", slow_list_tokens)
 
-    dm = await new_player()
+    dm = await new_player(account=True)
     session_id = await dm.create_as_dm()
     # Only the DM places monsters, so the simultaneous drops come from four of the DM's tabs.
     tabs = [dm]

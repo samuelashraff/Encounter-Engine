@@ -41,10 +41,12 @@ Defaults work out of the box for `localhost`. To change them, copy `.env.example
 | `ALLOWED_ORIGINS` | `http://localhost:5173` | Comma-separated frontend origins the backend accepts (CORS + sockets) |
 | `VITE_BACKEND_URL` | *(empty)* | Backend URL used by the browser. Empty means port 8000 on the same host that served the page |
 | `SESSION_TTL_SECONDS` | `86400` (24h) | Sessions are kept while empty and expire after this long without any activity |
+| `COOKIE_SECURE` | `false` | Send the login cookie over HTTPS only. Set to `true` once the app is served over HTTPS; leave `false` for plain-http local and LAN play |
 | `POSTGRES_PORT` | `5433` | Port on your machine for the PostgreSQL container (not the usual 5432, which a local Postgres often uses); only needed outside Docker |
 
-Players are identified per browser (an id kept in localStorage), so reloading the page keeps you in
-your session, and two tabs in the same browser count as one player. To try the app as two
+Only the DM needs an account (to create sessions and run them); players join with the session code
+as guests. Players are identified per browser (an id kept in localStorage), so reloading the page
+keeps you in your session, and two tabs in the same browser count as one player. To try the app as two
 different players on one machine, use a private window or a second browser.
 
 ### Playing over your local network

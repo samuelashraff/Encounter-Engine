@@ -31,7 +31,7 @@ def test_replies_carry_the_code_and_any_detail():
 
 
 async def test_unexpected_failures_are_reported_as_internal_errors(new_player, monkeypatch):
-    dm = await new_player()
+    dm = await new_player(account=True)
     await dm.create_as_dm()
 
     async def broken(*args, **kwargs):

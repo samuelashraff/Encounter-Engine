@@ -23,6 +23,29 @@ def _timestamp(name: str) -> Column:
     return Column(name, DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
+users = Table(
+    "users", metadata,
+    Column("id", String(36), primary_key=True),  # a UUID
+    Column("email", String(254), nullable=False),  # stored lowercased
+    Column("display_name", String(50), nullable=False),
+    # Argon2 hash. Empty for accounts that only sign in with Google (from phase 3).
+    Column("password_hash", String(255)),
+    _timestamp("created_at"),
+    UniqueConstraint("email", name="uq_users_email"),
+)
+
+# Logged-in browsers. The browser holds a random token in a cookie; only its SHA-256 is stored
+# here, so a leaked table can't be used to log in. expires_at slides forward with use.
+auth_sessions = Table(
+    "auth_sessions", metadata,
+    Column("id", String(64), primary_key=True),  # SHA-256 of the token, in hex
+    Column("user_id", String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
+    _timestamp("created_at"),
+    Column("expires_at", DateTime(timezone=True), nullable=False),
+)
+Index("ix_auth_sessions_user_id", auth_sessions.c.user_id)
+Index("ix_auth_sessions_expires_at", auth_sessions.c.expires_at)
+
 sessions = Table(
     "sessions", metadata,
     Column("id", String(8), primary_key=True),
@@ -32,8 +55,11 @@ sessions = Table(
     _timestamp("created_at"),
     # Every change bumps this; sessions expire after SESSION_TTL_SECONDS without any.
     _timestamp("updated_at"),
+    # The account that created it. (Sessions from before accounts have none.)
+    Column("owner_user_id", String(36), ForeignKey("users.id", ondelete="SET NULL")),
 )
 Index("ix_sessions_updated_at", sessions.c.updated_at)
+Index("ix_sessions_owner_user_id", sessions.c.owner_user_id)
 
 members = Table(
     "members", metadata,
@@ -42,6 +68,9 @@ members = Table(
     Column("id", String(8), primary_key=True),
     Column("session_id", String(8), ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False),
     Column("player_id", String(36), nullable=False),
+    # The account they were logged in with when they chose their role, if any: a DM's role
+    # follows their account to any device they log in on.
+    Column("user_id", String(36), ForeignKey("users.id", ondelete="SET NULL")),
     Column("role", String(10), nullable=False),
     Column("name", String(30)),  # the character's (players only)
     # The HP a player joined with, for (re)creating their token.

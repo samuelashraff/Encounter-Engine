@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import {
     Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, TextField, ToggleButton,
     ToggleButtonGroup,
@@ -10,6 +10,7 @@ import type { ChooseRolePayload, Role } from '../types/events';
 import { errorMessage } from '../utils/errors';
 import { getSavedCharacterName } from '../utils/characterName';
 import { MAX_HP, parseWholeNumber } from '../utils/hp';
+import { useAuth } from '../context/useAuth';
 import '../styles/RoleDialog.css';
 
 const MAX_NAME_LENGTH = 30; // the server's limit
@@ -27,9 +28,11 @@ interface RoleDialogProps {
 
 /**
  * Asked once per session, right after joining: are you the DM or a player (and who are you
- * playing)? It can't be dismissed, only answered or left.
+ * playing)? It can't be dismissed, only answered or left. Being the DM needs an account.
  */
 export default function RoleDialog({ open, dmTaken, onChoose }: RoleDialogProps) {
+    const { user } = useAuth();
+    const location = useLocation();
     const [selected, setSelected] = useState<Role>('player');
     const [name, setName] = useState(getSavedCharacterName);
     // Current HP follows max HP until it's edited (most characters start the fight unhurt).
@@ -38,8 +41,9 @@ export default function RoleDialog({ open, dmTaken, onChoose }: RoleDialogProps)
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    // If someone else takes the DM role while this is open, only "player" is left.
-    const role: Role = dmTaken ? 'player' : selected;
+    // If someone else takes the DM role while this is open (or you're not logged in), only
+    // "player" is left.
+    const role: Role = dmTaken || !user ? 'player' : selected;
     const trimmed = name.trim();
     const currentText = currentHp ?? maxHp;
     const maxValue = parseWholeNumber(maxHp, 1, MAX_HP);
@@ -94,11 +98,13 @@ export default function RoleDialog({ open, dmTaken, onChoose }: RoleDialogProps)
                         onChange={(_e, value: Role | null) => value && setSelected(value)}
                         aria-label="Your role"
                     >
-                        <ToggleButton value="dm" sx={ROLE_OPTION_SX}>
+                        <ToggleButton value="dm" disabled={!user} sx={ROLE_OPTION_SX}>
                             <AutoStoriesOutlined aria-hidden="true" />
                             <span className="role-option-text">
                                 <span className="role-option-title">I'm the DM</span>
-                                <span className="role-option-hint">Run the encounter. You won't play a character.</span>
+                                <span className="role-option-hint">
+                                    {user ? "Run the encounter. You won't play a character." : 'Needs an account.'}
+                                </span>
                             </span>
                         </ToggleButton>
                         <ToggleButton value="player" sx={ROLE_OPTION_SX}>
@@ -109,6 +115,15 @@ export default function RoleDialog({ open, dmTaken, onChoose }: RoleDialogProps)
                             </span>
                         </ToggleButton>
                     </ToggleButtonGroup>
+                )}
+                {!dmTaken && !user && (
+                    <p className="role-dialog-text">
+                        Running this game?{' '}
+                        <Link to="/login" state={{ from: location.pathname }} className="role-dialog-link">
+                            Log in
+                        </Link>{' '}
+                        to be the DM, then you'll come straight back here.
+                    </p>
                 )}
 
                 {role === 'player' && (

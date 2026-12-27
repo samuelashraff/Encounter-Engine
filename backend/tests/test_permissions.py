@@ -25,7 +25,7 @@ def move(token: dict, x: float, y: float, zone: str = "board") -> dict:
 
 
 async def test_players_move_their_own_token_anywhere(new_player):
-    dm = await new_player()
+    dm = await new_player(account=True)
     session_id = await dm.create_as_dm()
     thorin, token = await as_player(new_player, session_id, "Thorin")
 
@@ -35,7 +35,7 @@ async def test_players_move_their_own_token_anywhere(new_player):
 
 
 async def test_players_cannot_touch_other_tokens_or_monsters(new_player):
-    dm = await new_player()
+    dm = await new_player(account=True)
     session_id = await dm.create_as_dm()
     goblin = await dm.add_goblin(8.5, 8.5)
     thorin, thorins = await as_player(new_player, session_id, "Thorin")
@@ -50,7 +50,7 @@ async def test_players_cannot_touch_other_tokens_or_monsters(new_player):
 
 
 async def test_the_dm_can_move_and_remove_any_token(new_player):
-    dm = await new_player()
+    dm = await new_player(account=True)
     session_id = await dm.create_as_dm()
     goblin = await dm.add_goblin(8.5, 8.5)
     _, thorins = await as_player(new_player, session_id, "Thorin")
@@ -62,7 +62,7 @@ async def test_the_dm_can_move_and_remove_any_token(new_player):
 
 
 async def test_without_a_role_you_can_only_watch(new_player):
-    dm = await new_player()
+    dm = await new_player(account=True)
     session_id = await dm.create_as_dm()
     goblin = await dm.add_goblin(8.5, 8.5)
     watcher = await new_player()
@@ -74,7 +74,7 @@ async def test_without_a_role_you_can_only_watch(new_player):
 
 
 async def test_nobody_can_place_monsters_before_there_is_a_dm(new_player):
-    creator = await new_player()
+    creator = await new_player(account=True)
     session_id = await creator.create()
     await creator.join(session_id)
     player, _ = await as_player(new_player, session_id, "Thorin")

@@ -31,6 +31,11 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
     token_not_found: 'That token no longer exists.',
     unknown_monster: "That monster isn't in the catalog.",
     catalog_loading: 'Monsters are still loading. Try again in a moment.',
+    login_required: 'Log in to do that. Only the DM needs an account.',
+    email_taken: 'That email already has an account. Try logging in.',
+    invalid_credentials: "That email and password don't match.",
+    weak_password: 'Use at least 8 characters, including a number.',
+    too_many_attempts: 'Too many failed attempts. Wait a few minutes and try again.',
     internal_error: 'Something went wrong on the server.',
 };
 

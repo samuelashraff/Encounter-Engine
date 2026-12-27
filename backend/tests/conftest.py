@@ -14,7 +14,7 @@ from sqlalchemy.pool import NullPool
 from main import create_app
 from monsters import MonsterCatalog
 from store import SessionStore
-from tests.helpers import RAW_MONSTERS, Player, client_factory
+from tests.helpers import RAW_MONSTERS, Player, client_factory, sign_up
 
 # A PostgreSQL database the tests may wipe. Never point this at real data.
 TEST_DATABASE_URL = os.getenv(
@@ -57,7 +57,8 @@ async def engine():
     loop, and database connections can't be shared between loops.)"""
     engine = create_async_engine(TEST_DATABASE_URL, poolclass=NullPool)
     async with engine.begin() as conn:
-        await conn.execute(text("TRUNCATE sessions, members, tokens, monster_catalog CASCADE"))
+        await conn.execute(text(
+            "TRUNCATE sessions, members, tokens, monster_catalog, users, auth_sessions CASCADE"))
     yield engine
     await engine.dispose()
 
@@ -92,14 +93,20 @@ async def server_url(engine, catalog):
 
 @pytest.fixture
 async def new_player(server_url):
-    """Factory for connected players (pass a player_id to open another tab for the same player).
-
-    All are disconnected at the end of the test.
+    """Factory for connected players: guests by default; account=True signs up a fresh account
+    and logs in (creating sessions and being the DM need that); login_token logs in to an
+    existing one (e.g. the same account on another device). Pass a player_id to open another
+    tab for the same browser. All are disconnected at the end of the test.
     """
     players = []
 
-    async def connect(player_id: str | None = None) -> Player:
-        player = Player(player_id)
+    async def connect(player_id: str | None = None, *, account: bool = False,
+                      login_token: str | None = None) -> Player:
+        user = None
+        if account:
+            user, login_token = await sign_up(server_url)
+        player = Player(player_id, login_token)
+        player.user = user
         await player.connect(server_url)
         players.append(player)
         return player

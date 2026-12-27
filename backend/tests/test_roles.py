@@ -11,7 +11,7 @@ async def choose(someone, role: str, name: str | None = None) -> dict:
 
 
 async def test_creating_a_session_does_not_make_you_the_dm(new_player):
-    creator = await new_player()
+    creator = await new_player(account=True)
     session_id = await creator.create()
 
     state = await creator.join(session_id)
@@ -20,9 +20,9 @@ async def test_creating_a_session_does_not_make_you_the_dm(new_player):
 
 
 async def test_first_to_choose_dm_gets_it_then_everyone_else_plays(new_player):
-    player = await new_player()
+    player = await new_player(account=True)
     session_id = await player.create()  # a player can create the session before the DM arrives
-    dm = await new_player()
+    dm = await new_player(account=True)
     await dm.join(session_id)
 
     ack = await choose(dm, "dm")
@@ -45,9 +45,9 @@ async def test_first_to_choose_dm_gets_it_then_everyone_else_plays(new_player):
 
 
 async def test_simultaneous_dm_choices_have_one_winner(new_player):
-    first = await new_player()
+    first = await new_player(account=True)
     session_id = await first.create()
-    others = [await new_player() for _ in range(3)]
+    others = [await new_player(account=True) for _ in range(3)]  # being the DM needs an account
     for other in others:
         await other.join(session_id)
 
@@ -56,7 +56,7 @@ async def test_simultaneous_dm_choices_have_one_winner(new_player):
 
 
 async def test_your_role_is_kept_when_you_come_back(new_player):
-    dm = await new_player()
+    dm = await new_player(account=True)
     session_id = await dm.create()
     await dm.join(session_id)
     you = (await choose(dm, "dm"))["you"]
@@ -69,7 +69,7 @@ async def test_your_role_is_kept_when_you_come_back(new_player):
 
 
 async def test_players_need_a_valid_character_name(new_player):
-    someone = await new_player()
+    someone = await new_player(account=True)
     await someone.join(await someone.create())
 
     for payload in [{"role": "player"}, {"role": "player", "name": "   "},
@@ -80,12 +80,12 @@ async def test_players_need_a_valid_character_name(new_player):
 
 
 async def test_choosing_needs_a_session(new_player):
-    someone = await new_player()
+    someone = await new_player(account=True)
     assert await choose(someone, "dm") == error("not_in_session")
 
 
 async def test_the_cast_shows_who_is_offline_and_never_reveals_player_ids(new_player):
-    dm = await new_player()
+    dm = await new_player(account=True)
     session_id = await dm.create()
     await dm.join(session_id)
     await choose(dm, "dm")

@@ -44,6 +44,18 @@
   gap: 12px;
 }
 
+/* The account button's name or "Log in": just the icon on narrow screens. */
+.account-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 899.95px) {
+  .account-label {
+    display: none;
+  }
+}
+
 .topbar-wordmark {
   font: var(--mui-font-h6);
   letter-spacing: 0.02em;

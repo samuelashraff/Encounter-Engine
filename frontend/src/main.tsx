@@ -8,6 +8,7 @@ import App from './App.tsx'
 import { theme } from './theme'
 import { SnackbarProvider } from './context/SnackbarProvider'
 import { SocketProvider } from './context/SocketProvider'
+import { AuthProvider } from './context/AuthProvider'
 
 
 createRoot(document.getElementById('root')!).render(
@@ -16,9 +17,11 @@ createRoot(document.getElementById('root')!).render(
             <ThemeProvider theme={theme}>
                 <CssBaseline enableColorScheme />
                 <SnackbarProvider>
-                    <SocketProvider>
-                        <App />
-                    </SocketProvider>
+                    <AuthProvider>
+                        <SocketProvider>
+                            <App />
+                        </SocketProvider>
+                    </AuthProvider>
                 </SnackbarProvider>
             </ThemeProvider>
         </BrowserRouter>

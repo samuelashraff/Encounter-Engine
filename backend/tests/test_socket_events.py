@@ -7,7 +7,7 @@ from tests.helpers import GOBLIN, error
 
 
 async def test_create_and_join_share_session_state(new_player):
-    dm = await new_player()
+    dm = await new_player(account=True)
     session_id = await dm.create("Goblin ambush")
 
     player = await new_player()
@@ -20,7 +20,7 @@ async def test_create_and_join_share_session_state(new_player):
 
 
 async def test_joining_your_own_session_again_is_harmless(new_player):
-    dm = await new_player()
+    dm = await new_player(account=True)
     session_id = await dm.create()
     # The session page re-joins after create; that must not double-count the player.
     assert (await dm.join(session_id))["num_players"] == 1
@@ -37,7 +37,7 @@ async def test_joining_unknown_or_malformed_sessions_fails(new_player):
 
 async def test_sockets_outside_a_session_cannot_change_it(new_player):
     """#17: the session comes from the server's record of who joined, not the message."""
-    dm = await new_player()
+    dm = await new_player(account=True)
     session_id = await dm.create_as_dm()
     token = await dm.add_goblin(0.5, 0.5)
 
@@ -60,7 +60,7 @@ async def test_sockets_outside_a_session_cannot_change_it(new_player):
 
 
 async def test_invalid_token_requests_are_rejected(new_player):
-    dm = await new_player()
+    dm = await new_player(account=True)
     await dm.create_as_dm()
 
     for payload in [
@@ -78,7 +78,7 @@ async def test_invalid_token_requests_are_rejected(new_player):
 
 
 async def test_token_lifecycle_uses_server_side_monster_data(new_player):
-    dm = await new_player()
+    dm = await new_player(account=True)
     session_id = await dm.create_as_dm()
     player = await new_player()
     await player.join(session_id)
@@ -105,7 +105,7 @@ async def test_token_lifecycle_uses_server_side_monster_data(new_player):
 
 
 async def test_removing_an_already_removed_token_is_harmless(new_player):
-    dm = await new_player()
+    dm = await new_player(account=True)
     session_id = await dm.create_as_dm()
     other_tab = await new_player(dm.player_id)  # the DM again, in a second tab
     await other_tab.join(session_id)
@@ -122,7 +122,7 @@ async def test_removing_an_already_removed_token_is_harmless(new_player):
 
 async def test_simultaneous_moves_are_all_saved(new_player, store):
     """#19: two moves of different tokens at once must not overwrite each other."""
-    dm = await new_player()
+    dm = await new_player(account=True)
     session_id = await dm.create_as_dm()
     other_tab = await new_player(dm.player_id)  # only the DM moves monsters: a second DM tab
     await other_tab.join(session_id)
@@ -141,7 +141,7 @@ async def test_simultaneous_moves_are_all_saved(new_player, store):
 
 
 async def test_leaving_updates_the_count_and_revokes_access(new_player):
-    dm = await new_player()
+    dm = await new_player(account=True)
     session_id = await dm.create()
     player = await new_player()
     await player.join(session_id)
@@ -152,7 +152,7 @@ async def test_leaving_updates_the_count_and_revokes_access(new_player):
 
 
 async def test_disconnecting_counts_as_leaving(new_player):
-    dm = await new_player()
+    dm = await new_player(account=True)
     session_id = await dm.create()
     player = await new_player()
     await player.join(session_id)
@@ -163,7 +163,7 @@ async def test_disconnecting_counts_as_leaving(new_player):
 
 async def test_positions_must_be_on_the_sessions_board(new_player):
     """Positions are grid squares; a new session gets the default board size, edges included."""
-    dm = await new_player()
+    dm = await new_player(account=True)
     await dm.create_as_dm()
 
     corner = await dm.add_goblin(COLS, ROWS)

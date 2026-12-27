@@ -33,6 +33,23 @@
   color: var(--mui-palette-text-secondary);
 }
 
+/* Shown instead of the create form to guests: creating a session needs an account. */
+.home-create-login {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.home-create-login-text {
+  margin: 0;
+  color: var(--mui-palette-text-secondary);
+}
+.home-create-login-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 4px;
+}
+
 /* The code field and the Join button share a row; the button stretches to the field's height. */
 .home-join-row {
   display: flex;

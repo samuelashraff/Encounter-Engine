@@ -91,6 +91,7 @@ export type ErrorCode =
     | 'hp_out_of_range' | 'hp_not_set'
     | 'off_board' | 'space_taken' | 'starting_area_players_only' | 'token_not_found'
     | 'unknown_monster' | 'catalog_loading'
+    | 'login_required' | 'email_taken' | 'invalid_credentials' | 'weak_password' | 'too_many_attempts'
     | 'internal_error';
 
 /** `detail` is extra information for developers (e.g. which field was invalid), not for users. */

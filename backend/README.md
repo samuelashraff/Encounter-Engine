@@ -65,6 +65,16 @@ To use another database, set `TEST_DATABASE_URL` (default
 `postgresql+asyncpg://encounter:encounter@localhost:5433/encounter_test`). CI runs the same tests
 against a Postgres service container.
 
+## Accounts
+
+Only DMs need an account: creating a session and taking the DM role require being logged in;
+players join as guests. The account endpoints are in `auth_routes.py` (`/auth/signup`,
+`/auth/login`, `/auth/logout`, `/auth/me`). Logging in sets an HttpOnly cookie holding a random
+token; the database stores only its SHA-256 (`auth_sessions`). A login lasts 30 days, renewed at
+most once a day while it's used. Passwords are hashed with Argon2 and need at least 8
+characters including a number; five failed logins for an email within 15 minutes lock it for
+the rest of that window. Sockets read the same cookie when they connect.
+
 ## Socket events
 
 Every client → server event is answered through a Socket.IO acknowledgement,

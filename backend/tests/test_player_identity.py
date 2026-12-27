@@ -9,7 +9,7 @@ from tests.helpers import error, make_idle
 
 
 async def test_a_lone_player_can_reload_and_get_their_session_back(new_player):
-    dm = await new_player()
+    dm = await new_player(account=True)
     session_id = await dm.create_as_dm("Goblin ambush")
     token = await dm.add_goblin(0.3, 0.4)
 
@@ -24,7 +24,7 @@ async def test_a_lone_player_can_reload_and_get_their_session_back(new_player):
 
 
 async def test_two_tabs_of_the_same_player_count_once(new_player):
-    tab_one = await new_player()
+    tab_one = await new_player(account=True)
     session_id = await tab_one.create()
     tab_two = await new_player(tab_one.player_id)
     assert (await tab_two.join(session_id))["num_players"] == 1
@@ -40,7 +40,7 @@ async def test_two_tabs_of_the_same_player_count_once(new_player):
 
 
 async def test_an_empty_session_is_kept(new_player, store):
-    dm = await new_player()
+    dm = await new_player(account=True)
     session_id = await dm.create_as_dm()
     await dm.add_goblin()
 
@@ -68,7 +68,7 @@ async def test_sessions_expire_after_a_while_without_activity(engine):
 
 
 async def test_an_expired_session_is_reported_clearly(new_player, engine):
-    dm = await new_player()
+    dm = await new_player(account=True)
     session_id = await dm.create()
     await make_idle(engine, session_id, 10 * 24 * 60 * 60)
 
@@ -85,7 +85,7 @@ async def test_connecting_without_a_valid_player_id_is_refused(server_url):
 
 
 async def test_players_already_in_another_session_move_over_cleanly(new_player):
-    dm = await new_player()
+    dm = await new_player(account=True)
     first = await dm.create("First")
     player = await new_player()
     await player.join(first)

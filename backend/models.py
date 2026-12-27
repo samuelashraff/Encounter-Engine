@@ -1,7 +1,9 @@
 """Validated shapes of the messages clients send. Anything else is rejected before it reaches the database."""
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints
+
+from auth import MAX_PASSWORD_LENGTH
 
 # Positions are in grid squares and mark a token's centre. This is only a sanity limit; the
 # handlers also check positions against the session's actual board size.
@@ -19,6 +21,28 @@ PlayerId = Annotated[str, Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[
 
 class Request(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+# --- account endpoints (HTTP request bodies) --------------------------------------------------
+
+class AccountRequest(BaseModel):
+    """Like Request, but without trimming whitespace: a password must stay exactly as typed."""
+    model_config = ConfigDict(extra="forbid")
+
+
+Password = Annotated[str, Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)]
+DisplayName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)]
+
+
+class SignUp(AccountRequest):
+    email: EmailStr
+    password: Password  # the rule itself (8+ characters, a number) is auth.check_password_rules
+    display_name: DisplayName
+
+
+class LogIn(AccountRequest):
+    email: EmailStr
+    password: Password
 
 
 class ConnectAuth(BaseModel):

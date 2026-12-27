@@ -10,18 +10,22 @@ them per session, across any number of backend processes.
 
 Presence (who is connected right now) is kept in memory: connections live in this process,
 and none survive a restart.
+
+Accounts and logins are in AccountStore, at the end.
 """
 import secrets
+import uuid
 from collections import Counter, defaultdict
 from contextlib import asynccontextmanager
 from datetime import timedelta
 
-from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy import case, delete, func, insert, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from db import members, monster_catalog, sessions, tokens
-from exceptions import DmTakenException, SessionExpiredException
+from auth import LOGIN_DAYS, new_login_token, token_hash
+from db import auth_sessions, members, monster_catalog, sessions, tokens, users
+from exceptions import DmTakenException, EmailTakenException, SessionExpiredException
 
 DEFAULT_TTL_SECONDS = 24 * 60 * 60
 # New sessions' board, in grid squares (5 ft each in D&D terms): about one room or clearing,
@@ -85,8 +89,10 @@ class SessionStore:
     def __init__(self, engine: AsyncEngine, ttl_seconds: int = DEFAULT_TTL_SECONDS):
         self._engine = engine
         self._ttl = timedelta(seconds=ttl_seconds)
-        # session_id -> {player_id: number of that player's open connections}
+        # session_id -> {player_id: number of that browser's open connections}, and the same per
+        # logged-in account (so a DM on another device shows as online).
         self._presence: dict[str, Counter] = defaultdict(Counter)
+        self._presence_by_user: dict[str, Counter] = defaultdict(Counter)
 
     def _fresh(self):
         """Sessions that haven't expired."""
@@ -114,13 +120,14 @@ class SessionStore:
     # --- sessions -------------------------------------------------------------------------
 
     async def create_session(self, title: str, cols: int = DEFAULT_BOARD_COLS,
-                             rows: int = DEFAULT_BOARD_ROWS) -> dict:
+                             rows: int = DEFAULT_BOARD_ROWS, owner_user_id: str | None = None) -> dict:
         async with self._engine.begin() as conn:
             while True:
                 session_id = secrets.token_hex(4)
                 # An (unlikely) id collision just retries with another id.
                 created = await conn.scalar(
-                    pg_insert(sessions).values(id=session_id, title=title, cols=cols, rows=rows)
+                    pg_insert(sessions).values(id=session_id, title=title, cols=cols, rows=rows,
+                                               owner_user_id=owner_user_id)
                     .on_conflict_do_nothing().returning(sessions.c.id))
                 if created:
                     return {"id": session_id, "title": title, "cols": cols, "rows": rows}
@@ -145,8 +152,20 @@ class SessionStore:
 
     # --- members (who's the DM, who's playing whom) ----------------------------------------
 
+    def _member_of(self, session_id: str, player_id: str, user_id: str | None):
+        """The member for this browser or account: their account's if logged in (so it follows
+        them to other devices), otherwise this browser's."""
+        mine = members.c.player_id == player_id
+        if user_id is not None:
+            mine = or_(members.c.user_id == user_id, mine)
+        query = select(members).where(members.c.session_id == session_id, mine)
+        if user_id is not None:
+            query = query.order_by(case((members.c.user_id == user_id, 0), else_=1))
+        return query.limit(1)
+
     async def claim_role(self, session_id: str, player_id: str, role: str,
-                         name: str | None = None, start_hp: dict | None = None) -> bool:
+                         name: str | None = None, start_hp: dict | None = None,
+                         user_id: str | None = None) -> bool:
         """Add the player to the session's cast (players with their character's name and
         starting HP). Returns True if they just joined it, False if they already had a role
         (their earlier choice stands). Raises DmTakenException if they asked to be the DM and
@@ -156,25 +175,26 @@ class SessionStore:
             # simultaneous claim. (A unique index backs this up: one DM per session.)
             if not await self._lock_session(conn, session_id):
                 raise SessionExpiredException()
-            in_session = members.c.session_id == session_id
-            if await conn.scalar(select(members.c.id).where(in_session, members.c.player_id == player_id)):
+            if (await conn.execute(self._member_of(session_id, player_id, user_id))).first():
                 return False
+            in_session = members.c.session_id == session_id
             if role == "dm" and await conn.scalar(select(members.c.id).where(in_session, members.c.role == "dm")):
                 raise DmTakenException()
             await conn.execute(insert(members).values(
-                id=secrets.token_hex(4), session_id=session_id, player_id=player_id, role=role, name=name,
+                id=secrets.token_hex(4), session_id=session_id, player_id=player_id, user_id=user_id,
+                role=role, name=name,
                 start_hp_current=start_hp["current"] if start_hp else None,
                 start_hp_max=start_hp["max"] if start_hp else None,
             ))
             await self._touch(conn, session_id)
         return True
 
-    async def get_member(self, session_id: str, player_id: str) -> dict | None:
-        """The player's role in the session ({id, role, name, start_hp}), or None if they haven't
-        chosen one. Send clients public_member(...) of it, not the whole record."""
+    async def get_member(self, session_id: str, player_id: str, user_id: str | None = None) -> dict | None:
+        """The role this browser (or, if logged in, account) has in the session ({id, role,
+        name, start_hp}), or None if they haven't chosen one. Send clients public_member(...)
+        of it, not the whole record."""
         async with self._engine.connect() as conn:
-            row = (await conn.execute(select(members).where(
-                members.c.session_id == session_id, members.c.player_id == player_id))).first()
+            row = (await conn.execute(self._member_of(session_id, player_id, user_id))).first()
         return _member_from(row) if row else None
 
     async def roster(self, session_id: str) -> list[dict]:
@@ -183,27 +203,34 @@ class SessionStore:
         async with self._engine.connect() as conn:
             rows = (await conn.execute(select(members).where(members.c.session_id == session_id))).all()
         present = self._presence.get(session_id, {})
-        entries = [{**public_member(_member_from(row)), "online": row.player_id in present} for row in rows]
+        present_users = self._presence_by_user.get(session_id, {})
+        entries = [{**public_member(_member_from(row)),
+                    "online": row.player_id in present or (row.user_id is not None and row.user_id in present_users)}
+                   for row in rows]
         return sorted(entries, key=lambda e: (e["role"] != "dm", (e["name"] or "").lower()))
 
     # --- presence (in memory) -------------------------------------------------------------
 
-    async def add_presence(self, session_id: str, player_id: str) -> int:
+    async def add_presence(self, session_id: str, player_id: str, user_id: str | None = None) -> int:
         """Record one more connection for the player and return the number of players present."""
         self._presence[session_id][player_id] += 1
+        if user_id is not None:
+            self._presence_by_user[session_id][user_id] += 1
         async with self._engine.begin() as conn:
             await self._touch(conn, session_id)  # joining counts as activity
         return len(self._presence[session_id])
 
-    async def remove_presence(self, session_id: str, player_id: str) -> int:
+    async def remove_presence(self, session_id: str, player_id: str, user_id: str | None = None) -> int:
         """Record one connection fewer for the player and return the number of players present."""
-        present = self._presence.get(session_id)
-        if present is not None:
-            present[player_id] -= 1
-            if present[player_id] <= 0:
-                del present[player_id]
+        for counts, key in ((self._presence, player_id), (self._presence_by_user, user_id)):
+            present = counts.get(session_id)
+            if key is None or present is None:
+                continue
+            present[key] -= 1
+            if present[key] <= 0:
+                del present[key]
             if not present:
-                del self._presence[session_id]
+                del counts[session_id]
         async with self._engine.begin() as conn:
             await self._touch(conn, session_id)
         return len(self._presence.get(session_id, {}))
@@ -292,3 +319,73 @@ class CatalogCache:
             await conn.execute(statement.on_conflict_do_update(
                 index_elements=[monster_catalog.c.key],
                 set_={"data": statement.excluded.data, "fetched_at": func.now()}))
+
+
+def _public_user(row) -> dict:
+    return {"id": row.id, "email": row.email, "display_name": row.display_name}
+
+
+class AccountStore:
+    """Accounts (users) and logged-in browsers (auth_sessions)."""
+
+    def __init__(self, engine: AsyncEngine, login_days: int = LOGIN_DAYS):
+        self._engine = engine
+        self._login_length = timedelta(days=login_days)
+
+    async def create_user(self, email: str, display_name: str, password_hash: str | None) -> dict:
+        """A new account. Raises EmailTakenException if the email already has one."""
+        async with self._engine.begin() as conn:
+            row = (await conn.execute(
+                pg_insert(users).values(id=str(uuid.uuid4()), email=email.lower(), display_name=display_name,
+                                        password_hash=password_hash)
+                .on_conflict_do_nothing(constraint="uq_users_email")
+                .returning(users))).first()
+        if row is None:
+            raise EmailTakenException()
+        return _public_user(row)
+
+    async def find_by_email(self, email: str) -> dict | None:
+        """The account for an email, with its password hash (for logging in), or None."""
+        async with self._engine.connect() as conn:
+            row = (await conn.execute(select(users).where(users.c.email == email.lower()))).first()
+        return {**_public_user(row), "password_hash": row.password_hash} if row else None
+
+    async def set_password_hash(self, user_id: str, password_hash: str) -> None:
+        async with self._engine.begin() as conn:
+            await conn.execute(update(users).where(users.c.id == user_id).values(password_hash=password_hash))
+
+    async def create_login(self, user_id: str) -> str:
+        """Log a browser in: returns the token for its cookie (only its hash is stored)."""
+        token = new_login_token()
+        async with self._engine.begin() as conn:
+            await conn.execute(insert(auth_sessions).values(
+                id=token_hash(token), user_id=user_id, expires_at=func.now() + self._login_length))
+        return token
+
+    async def user_for_login(self, token: str) -> tuple[dict, bool] | None:
+        """The account a login token belongs to, or None if it's unknown or has expired. Also
+        says whether the login was just renewed (then the cookie should be renewed too):
+        it's extended to the full length again, at most once a day, while it's used."""
+        async with self._engine.begin() as conn:
+            row = (await conn.execute(
+                select(users, auth_sessions.c.expires_at)
+                .join(auth_sessions, auth_sessions.c.user_id == users.c.id)
+                .where(auth_sessions.c.id == token_hash(token), auth_sessions.c.expires_at > func.now()))).first()
+            if row is None:
+                return None
+            renewed = (await conn.execute(
+                update(auth_sessions)
+                .where(auth_sessions.c.id == token_hash(token),
+                       auth_sessions.c.expires_at < func.now() + self._login_length - timedelta(days=1))
+                .values(expires_at=func.now() + self._login_length)
+                .returning(auth_sessions.c.id))).first() is not None
+        return _public_user(row), renewed
+
+    async def delete_login(self, token: str) -> None:
+        async with self._engine.begin() as conn:
+            await conn.execute(delete(auth_sessions).where(auth_sessions.c.id == token_hash(token)))
+
+    async def delete_expired_logins(self) -> int:
+        async with self._engine.begin() as conn:
+            result = await conn.execute(delete(auth_sessions).where(auth_sessions.c.expires_at <= func.now()))
+        return result.rowcount

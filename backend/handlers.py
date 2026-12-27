@@ -5,12 +5,15 @@ Every client -> server event replies through a Socket.IO acknowledgement:
 Handlers report failures by raising the errors in exceptions.py; the frontend turns each error's
 code into wording for the user.
 
-Each socket's state lives server-side (sio.save_session): the player_id it connected with
-and, once it creates or joins one, its session_id. The session is never taken from the
-message, so sockets can only touch their own session.
+Each socket's state lives server-side (sio.save_session): the player_id it connected with,
+the account it's logged in to (user_id, from the login cookie; None for guests) and, once it
+creates or joins one, its session_id. The session is never taken from the message, so
+sockets can only touch their own session.
 
 Players are identified by the player_id their browser keeps, not by socket, so reloading the
-page (a new socket) is the same player, and two tabs count as one player.
+page (a new socket) is the same player, and two tabs count as one player. Only DMs need an
+account: creating a session and taking the DM role require being logged in, and a DM's role
+follows their account to any device.
 
 Roles: after joining, each person chooses to be the session's DM (only one; first come, first
 served) or a player with a character name. Whoever creates a session is not automatically its
@@ -27,15 +30,18 @@ Server -> room broadcasts: token_added, token_moved, token_removed, hp_changed, 
 """
 import functools
 import logging
+from http.cookies import CookieError, SimpleCookie
 
 from pydantic import ValidationError
 from socketio.exceptions import ConnectionRefusedError
 
 from models import (AddToken, ChangeHp, ChooseRole, ConnectAuth, CreateSession, JoinSession,
                     LeaveSession, MoveToken, RemoveToken, SetHp)
+from auth import LOGIN_COOKIE
 from board import in_zone, is_free, spot_for_new_player, token_squares
 from exceptions import (AppException, CatalogLoadingException, HpNotSetException,
                         HpOutOfRangeException, HpRequiredException, InvalidRequestException,
+                        LoginRequiredException,
                         NameRequiredException, NotInSessionException, OffBoardException,
                         SessionExpiredException, SessionNotFoundException, SpaceTakenException,
                         StartingAreaIsForPlayersException, TokenNotFoundException,
@@ -43,7 +49,7 @@ from exceptions import (AppException, CatalogLoadingException, HpNotSetException
 from monsters import MonsterCatalog
 from permissions import (require_can_add_monster, require_can_edit_hp, require_can_move,
                          require_can_remove)
-from store import SessionStore, public_member
+from store import AccountStore, SessionStore, public_member
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -88,7 +94,17 @@ def table_room(session_id: str) -> str:
     return f"{session_id}:table"
 
 
-def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
+def login_token_from(environ: dict) -> str | None:
+    """The login cookie's token from a socket's connection request, if it has one."""
+    try:
+        cookie = SimpleCookie(environ.get("HTTP_COOKIE", ""))
+    except CookieError:
+        return None
+    morsel = cookie.get(LOGIN_COOKIE)
+    return morsel.value if morsel else None
+
+
+def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog, accounts: AccountStore):
     """Register all socket event handlers with the sio instance."""
 
     # Placing or moving a token is "is that space free? -> put it there". Both steps run in a
@@ -122,22 +138,24 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
             raise NotInSessionException()
         session = await store.get_session(session_id)
         if session is None:  # it expired
-            await sio.save_session(sid, {"player_id": state["player_id"]})
+            await sio.save_session(sid, {**state, "session_id": None})
             raise SessionExpiredException()
         return session
 
     async def member_of(sid, session_id: str) -> dict | None:
-        """This socket's player's role in the session, or None if they haven't chosen one."""
-        return await store.get_member(session_id, (await sio.get_session(sid))["player_id"])
+        """This socket's role in the session (its account's, if logged in, else its browser's),
+        or None if it hasn't chosen one."""
+        state = await sio.get_session(sid)
+        return await store.get_member(session_id, state["player_id"], state.get("user_id"))
 
     def require_in_zone(session: dict, zone: str, x: float, y: float) -> None:
         if not in_zone(session, zone, x, y):
             raise OffBoardException()
 
-    async def ensure_player_token(session_id: str, player_id: str) -> None:
-        """Give a player a token if they don't have one: when they first choose their role,
-        or when they come back after it was removed. The DM never gets one."""
-        member = await store.get_member(session_id, player_id)
+    async def ensure_player_token(sid, session_id: str) -> None:
+        """Give this socket's player a token if they don't have one: when they first choose
+        their role, or when they come back after it was removed. The DM never gets one."""
+        member = await member_of(sid, session_id)
         session = await store.get_session(session_id)
         if member is None or member["role"] != "player" or session is None:
             return
@@ -189,7 +207,7 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
 
     async def enter(sid, session_id: str):
         state = await sio.get_session(sid)
-        await store.add_presence(session_id, state["player_id"])
+        await store.add_presence(session_id, state["player_id"], state.get("user_id"))
         await sio.enter_room(sid, session_id)
         await sio.save_session(sid, {**state, "session_id": session_id})
         await assign_view(sid, session_id)
@@ -200,15 +218,15 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
         session_id = state.get("session_id")
         if session_id is None:
             return
-        await sio.save_session(sid, {"player_id": state["player_id"]})
+        await sio.save_session(sid, {**state, "session_id": None})
         for room in (session_id, dm_room(session_id), table_room(session_id)):
             await sio.leave_room(sid, room)
-        remaining = await store.remove_presence(session_id, state["player_id"])
+        remaining = await store.remove_presence(session_id, state["player_id"], state.get("user_id"))
         if remaining > 0:
             await broadcast_players(session_id)
 
-    async def session_state(session_id: str, player_id: str) -> dict:
-        member = await store.get_member(session_id, player_id)
+    async def session_state(sid, session_id: str) -> dict:
+        member = await member_of(sid, session_id)
         to_dm = member is not None and member["role"] == "dm"
         return {
             "session": await store.get_session(session_id),
@@ -226,7 +244,10 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
             player_id = ConnectAuth.model_validate(auth or {}).player_id
         except ValidationError:
             raise ConnectionRefusedError("invalid_player_id") from None
-        await sio.save_session(sid, {"player_id": player_id})
+        # Logged in? The browser sends the login cookie with the connection request.
+        token = login_token_from(environ)
+        found = await accounts.user_for_login(token) if token else None
+        await sio.save_session(sid, {"player_id": player_id, "user_id": found[0]["id"] if found else None})
 
     @sio.event
     async def disconnect(sid, reason=None):
@@ -237,8 +258,11 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
     @event("create_session")
     async def create_session(sid, data):
         request = parse(CreateSession, data)
+        user_id = (await sio.get_session(sid)).get("user_id")
+        if user_id is None:
+            raise LoginRequiredException()
         await leave_current(sid)
-        session = await store.create_session(request.title)
+        session = await store.create_session(request.title, owner_user_id=user_id)
         await enter(sid, session["id"])
         return ok(session=session)
 
@@ -250,10 +274,9 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
                 raise SessionNotFoundException()
             await leave_current(sid)
             await enter(sid, request.session_id)
-        player_id = (await sio.get_session(sid))["player_id"]
         await assign_view(sid, request.session_id)  # their role may have changed in another tab
-        await ensure_player_token(request.session_id, player_id)
-        return ok(**await session_state(request.session_id, player_id))
+        await ensure_player_token(sid, request.session_id)
+        return ok(**await session_state(sid, request.session_id))
 
     @event("leave_session")
     async def leave_session(sid, data):
@@ -265,6 +288,9 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
     async def choose_role(sid, data):
         request = parse(ChooseRole, data)
         session_id = (await require_session(sid))["id"]
+        state = await sio.get_session(sid)
+        if request.role == "dm" and state.get("user_id") is None:
+            raise LoginRequiredException()
         name = start_hp = None
         if request.role == "player":
             if not request.name:
@@ -274,16 +300,16 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
             if request.current_hp > request.max_hp:
                 raise HpOutOfRangeException()
             name, start_hp = request.name, {"current": request.current_hp, "max": request.max_hp}
-        player_id = (await sio.get_session(sid))["player_id"]
-
         # Raises DmTakenException if someone else is the DM. If this player already had a role
-        # (e.g. they chose in another tab), their earlier choice stands.
-        joined = await store.claim_role(session_id, player_id, request.role, name, start_hp)
+        # (e.g. they chose in another tab, or on another device with the same account), their
+        # earlier choice stands.
+        joined = await store.claim_role(session_id, state["player_id"], request.role, name, start_hp,
+                                        user_id=state.get("user_id"))
         await assign_view(sid, session_id)
         if joined:
             await broadcast_players(session_id)
-            await ensure_player_token(session_id, player_id)
-        return ok(you=public_member(await store.get_member(session_id, player_id)))
+            await ensure_player_token(sid, session_id)
+        return ok(you=public_member(await member_of(sid, session_id)))
 
     # --- tokens ---------------------------------------------------------------------------
 

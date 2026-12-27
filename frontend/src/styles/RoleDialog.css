@@ -3,6 +3,10 @@
   margin: 0;
   color: var(--mui-palette-text-secondary);
 }
+.role-dialog-link {
+  color: var(--mui-palette-primary-main);
+  font-weight: 600;
+}
 
 /* Max and current HP side by side. */
 .role-dialog-hp {

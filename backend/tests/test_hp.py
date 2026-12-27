@@ -27,7 +27,7 @@ def change(token: dict, delta: int) -> dict:
 
 
 async def test_monster_hp_numbers_only_reach_the_dm(new_player):
-    dm = await new_player()
+    dm = await new_player(account=True)
     session_id = await dm.create_as_dm()
     thorin, _ = await join_as_player(new_player, session_id, "Thorin")
     goblin = await dm.add_goblin(5.5, 5.5)
@@ -51,7 +51,7 @@ async def test_monster_hp_numbers_only_reach_the_dm(new_player):
 
 
 async def test_everyone_sees_player_hp(new_player):
-    dm = await new_player()
+    dm = await new_player(account=True)
     session_id = await dm.create_as_dm()
     thorin, thorins = await join_as_player(new_player, session_id, "Thorin", max_hp=30, current_hp=24)
     elara, _ = await join_as_player(new_player, session_id, "Elara")
@@ -63,7 +63,7 @@ async def test_everyone_sees_player_hp(new_player):
 
 
 async def test_joining_as_a_player_needs_valid_hp(new_player):
-    someone = await new_player()
+    someone = await new_player(account=True)
     await someone.join(await someone.create())
 
     async def choose(**hp):
@@ -78,7 +78,7 @@ async def test_joining_as_a_player_needs_valid_hp(new_player):
 
 
 async def test_damage_and_healing_stay_between_zero_and_max(new_player):
-    dm = await new_player()
+    dm = await new_player(account=True)
     session_id = await dm.create_as_dm()
     thorin, _ = await join_as_player(new_player, session_id, "Thorin")
     goblin = await dm.add_goblin(5.5, 5.5)
@@ -90,7 +90,7 @@ async def test_damage_and_healing_stay_between_zero_and_max(new_player):
 
 
 async def test_who_can_change_hp(new_player):
-    dm = await new_player()
+    dm = await new_player(account=True)
     session_id = await dm.create_as_dm()
     goblin = await dm.add_goblin(5.5, 5.5)
     thorin, thorins = await join_as_player(new_player, session_id, "Thorin")
@@ -107,7 +107,7 @@ async def test_who_can_change_hp(new_player):
 
 
 async def test_setting_hp_outright(new_player):
-    dm = await new_player()
+    dm = await new_player(account=True)
     session_id = await dm.create_as_dm()
     thorin, thorins = await join_as_player(new_player, session_id, "Thorin")
 
@@ -120,7 +120,7 @@ async def test_setting_hp_outright(new_player):
 
 
 async def test_tokens_from_before_hp_existed(new_player, engine):
-    dm = await new_player()
+    dm = await new_player(account=True)
     session_id = await dm.create_as_dm()
     goblin = await dm.add_goblin(5.5, 5.5)
     # Forget its HP, as for a token placed before HP was tracked.
@@ -134,7 +134,7 @@ async def test_tokens_from_before_hp_existed(new_player, engine):
 
 
 async def test_a_replaced_player_token_starts_with_the_hp_they_joined_with(new_player, store):
-    dm = await new_player()
+    dm = await new_player(account=True)
     session_id = await dm.create_as_dm()
     thorin, thorins = await join_as_player(new_player, session_id, "Thorin", max_hp=30, current_hp=24)
     await thorin.call("change_hp", change(thorins, -14))
@@ -150,7 +150,7 @@ async def test_a_replaced_player_token_starts_with_the_hp_they_joined_with(new_p
 
 async def test_dm_sockets_see_full_hp_after_choosing_the_role(new_player):
     """A socket moves to the DM's view as soon as it takes the role, without rejoining."""
-    dm = await new_player()
+    dm = await new_player(account=True)
     session_id = await dm.create()
     await dm.join(session_id)                     # joins as a "table" viewer, with no role yet
     await dm.call("choose_role", {"role": "dm"})  # now the DM

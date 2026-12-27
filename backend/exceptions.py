@@ -10,11 +10,16 @@ handlers.py replies with it as {"ok": False, "error": {"code": ..., "detail": ..
              Not meant to be shown to users.
 
 Anything else that goes wrong is logged and reported as "internal_error".
+
+Over HTTP (the account endpoints), the same body comes with the class's `status_code`.
 """
 
 
 class AppException(Exception):
     code = "internal_error"
+    # Over HTTP: these are the client's to fix unless a class says otherwise. (Unexpected
+    # failures are reported as internal_error with 500 by main.py, not through this.)
+    status_code = 400
 
     def __init__(self, detail: str | None = None):
         super().__init__(detail or self.code)
@@ -30,6 +35,7 @@ class AppException(Exception):
 class InvalidRequestException(AppException):
     """The message didn't match its expected shape (see models.py)."""
     code = "invalid_request"
+    status_code = 400
 
 
 # --- sessions -------------------------------------------------------------------------------
@@ -37,6 +43,7 @@ class InvalidRequestException(AppException):
 class SessionNotFoundException(AppException):
     """No session has that code (it never existed, or it expired)."""
     code = "session_not_found"
+    status_code = 404
 
 
 class SessionExpiredException(AppException):
@@ -68,10 +75,17 @@ class HpRequiredException(AppException):
 
 class PermissionDeniedException(AppException):
     """Base for "your role doesn't allow that"."""
+    status_code = 403
 
 
 class NoRoleException(PermissionDeniedException):
     code = "no_role"
+
+
+class LoginRequiredException(PermissionDeniedException):
+    """Creating a session, or being its DM, needs an account."""
+    code = "login_required"
+    status_code = 401
 
 
 class OnlyDmAddsMonstersException(PermissionDeniedException):
@@ -136,3 +150,29 @@ class UnknownMonsterException(AppException):
 
 class CatalogLoadingException(AppException):
     code = "catalog_loading"
+    status_code = 503
+
+
+# --- accounts -------------------------------------------------------------------------------
+
+class EmailTakenException(AppException):
+    code = "email_taken"
+    status_code = 409
+
+
+class InvalidCredentialsException(AppException):
+    """Wrong email or password (deliberately not saying which)."""
+    code = "invalid_credentials"
+    status_code = 401
+
+
+class WeakPasswordException(AppException):
+    """Passwords need at least 8 characters, including a number."""
+    code = "weak_password"
+    status_code = 400
+
+
+class TooManyAttemptsException(AppException):
+    """Too many failed logins for this email recently; try again later."""
+    code = "too_many_attempts"
+    status_code = 429

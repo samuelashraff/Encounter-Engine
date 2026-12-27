@@ -10,7 +10,7 @@ TAKEN = error("space_taken")
 
 
 async def join_as(new_player, session_id: str, role: str, name: str | None = None):
-    someone = await new_player()
+    someone = await new_player(account=role == "dm")  # being the DM needs an account
     await someone.join(session_id)
     payload = {"role": role} if name is None else {"role": role, "name": name, **PLAYER_HP}
     ack = await someone.call("choose_role", payload)
@@ -24,7 +24,7 @@ def player_tokens(state_or_tokens) -> list[dict]:
 
 
 async def test_players_get_a_token_in_the_starting_area_and_the_dm_does_not(new_player):
-    creator = await new_player()
+    creator = await new_player(account=True)
     session_id = await creator.create()
     dm, _ = await join_as(new_player, session_id, "dm")
     thorin, thorin_member = await join_as(new_player, session_id, "player", "Thorin")
@@ -42,7 +42,7 @@ async def test_players_get_a_token_in_the_starting_area_and_the_dm_does_not(new_
 
 
 async def test_coming_back_reuses_your_token_and_replaces_a_removed_one(new_player):
-    creator = await new_player()
+    creator = await new_player(account=True)
     session_id = await creator.create_as_dm()
     thorin, _ = await join_as(new_player, session_id, "player", "Thorin")
     token = player_tokens(await thorin.join(session_id))[0]
@@ -60,7 +60,7 @@ async def test_coming_back_reuses_your_token_and_replaces_a_removed_one(new_play
 
 
 async def test_a_full_starting_area_sends_new_players_to_the_board_edge(new_player):
-    creator = await new_player()
+    creator = await new_player(account=True)
     session_id = await creator.create()
     for i in range(BENCH_SLOTS + 1):
         await join_as(new_player, session_id, "player", f"Hero {i}")
@@ -72,7 +72,7 @@ async def test_a_full_starting_area_sends_new_players_to_the_board_edge(new_play
 
 
 async def test_moving_player_tokens_between_the_starting_area_and_the_board(new_player):
-    creator = await new_player()
+    creator = await new_player(account=True)
     session_id = await creator.create_as_dm()
     await join_as(new_player, session_id, "player", "Thorin")
     await join_as(new_player, session_id, "player", "Elara")
@@ -91,14 +91,14 @@ async def test_moving_player_tokens_between_the_starting_area_and_the_board(new_
 
 
 async def test_monsters_cannot_go_in_the_starting_area(new_player):
-    dm = await new_player()
+    dm = await new_player(account=True)
     await dm.create_as_dm()
     goblin = await dm.add_goblin(2.5, 2.5)
     assert await dm.call("move_token", {"token_id": goblin["id"], "x": 3.5, "y": 0.5, "zone": "bench"}) == error("starting_area_players_only")
 
 
 async def test_the_board_and_the_starting_area_have_separate_squares(new_player):
-    creator = await new_player()
+    creator = await new_player(account=True)
     session_id = await creator.create_as_dm()
     await join_as(new_player, session_id, "player", "Thorin")  # bench slot at (0.5, 0.5)
     # The same coordinates on the board are a different square, so a goblin fits there.
