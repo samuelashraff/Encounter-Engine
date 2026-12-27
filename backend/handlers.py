@@ -25,10 +25,8 @@ in the form it may see. Monster HP numbers never reach players' browsers.
 Server -> room broadcasts: token_added, token_moved, token_removed, hp_changed, players_changed
 (the player count and the cast: who's the DM, who plays whom, and who is connected).
 """
-import asyncio
 import functools
 import logging
-import weakref
 
 from pydantic import ValidationError
 from socketio.exceptions import ConnectionRefusedError
@@ -93,18 +91,9 @@ def table_room(session_id: str) -> str:
 def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
     """Register all socket event handlers with the sio instance."""
 
-    # Placing or moving a token is "is that space free? -> put it there". One lock per session
-    # around both steps stops two players dropping onto the same squares at once from both
-    # succeeding. The lock lives in this process, which is fine because the app runs as a
-    # single process (see the Dockerfile); several workers would need a lock in Redis instead.
-    # A lock is dropped once no request holds it, so finished sessions don't pile up.
-    board_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
-
-    def board_lock(session_id: str) -> asyncio.Lock:
-        lock = board_locks.get(session_id)
-        if lock is None:
-            lock = board_locks[session_id] = asyncio.Lock()
-        return lock
+    # Placing or moving a token is "is that space free? -> put it there". Both steps run in a
+    # board transaction (store.board), which locks the session in the database until it
+    # commits, so two players dropping onto the same squares at once can't both succeed.
 
     def event(name):
         """Register a handler that replies via ack, turning errors into {"ok": False, ...}."""
@@ -152,8 +141,8 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
         session = await store.get_session(session_id)
         if member is None or member["role"] != "player" or session is None:
             return
-        async with board_lock(session_id):
-            tokens = await store.list_tokens(session_id)
+        async with store.board(session_id) as board:
+            tokens = await board.list_tokens()
             if any(t["kind"] == "player" and t["owner"] == member["id"] for t in tokens):
                 return
             spot = spot_for_new_player(tokens, session)
@@ -165,7 +154,7 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
             token = {"id": store.new_token_id(), "kind": "player", "owner": member["id"],
                      "name": member["name"]}
             hp = member.get("start_hp")  # what they joined with (None for older members)
-            await store.add_token(session_id, token, x, y, zone, hp)
+            await board.add_token(token, x, y, zone, hp)
         await broadcast_token_added(session_id, {**token, "x": x, "y": y, "zone": zone, "hp": hp})
 
     async def broadcast_token_added(session_id: str, token: dict) -> None:
@@ -314,11 +303,10 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
         token = {"id": store.new_token_id(), "kind": "monster", "monster": monster}
         # Monsters start at full health: the catalog's hit points.
         hp = {"current": monster["hp"], "max": monster["hp"]} if monster.get("hp") else None
-        async with board_lock(session_id):
-            if not is_free(await store.list_tokens(session_id), "board", request.x, request.y,
-                           token_squares(token)):
+        async with store.board(session_id) as board:
+            if not is_free(await board.list_tokens(), "board", request.x, request.y, token_squares(token)):
                 raise SpaceTakenException()
-            await store.add_token(session_id, token, request.x, request.y, "board", hp)
+            await board.add_token(token, request.x, request.y, "board", hp)
         placed = {**token, "x": request.x, "y": request.y, "zone": "board", "hp": hp}
         await broadcast_token_added(session_id, placed)
         return ok(token=placed)  # only the DM can add monsters, so the full view
@@ -330,8 +318,8 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
         session_id = session["id"]
         require_in_zone(session, request.zone, request.x, request.y)
         member = await member_of(sid, session_id)
-        async with board_lock(session_id):
-            tokens = await store.list_tokens(session_id)
+        async with store.board(session_id) as board:
+            tokens = await board.list_tokens()
             moving = next((t for t in tokens if t["id"] == request.token_id), None)
             if moving is None:
                 raise TokenNotFoundException()
@@ -341,8 +329,7 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog):
             if not is_free(tokens, request.zone, request.x, request.y, token_squares(moving),
                            ignore_id=moving["id"]):
                 raise SpaceTakenException()
-            if not await store.move_token(session_id, request.token_id, request.x, request.y,
-                                          request.zone):
+            if not await board.move_token(request.token_id, request.x, request.y, request.zone):
                 raise TokenNotFoundException()
         await sio.emit("token_moved", {"token_id": request.token_id, "x": request.x,
                                        "y": request.y, "zone": request.zone}, room=session_id)

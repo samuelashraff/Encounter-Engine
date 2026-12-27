@@ -1,8 +1,8 @@
-"""End-to-end tests: real Socket.IO clients against the app, backed by fake Redis."""
+"""End-to-end tests: real Socket.IO clients against the app, backed by the test database."""
 import asyncio
 import re
 
-from store import DEFAULT_BOARD_COLS as COLS, DEFAULT_BOARD_ROWS as ROWS, SessionStore
+from store import DEFAULT_BOARD_COLS as COLS, DEFAULT_BOARD_ROWS as ROWS
 from tests.helpers import GOBLIN, error
 
 
@@ -120,7 +120,7 @@ async def test_removing_an_already_removed_token_is_harmless(new_player):
     assert len(dm.received("token_removed")) == 1
 
 
-async def test_simultaneous_moves_are_all_saved(new_player, redis):
+async def test_simultaneous_moves_are_all_saved(new_player, store):
     """#19: two moves of different tokens at once must not overwrite each other."""
     dm = await new_player()
     session_id = await dm.create_as_dm()
@@ -129,7 +129,6 @@ async def test_simultaneous_moves_are_all_saved(new_player, redis):
     # On separate rows, so they never collide.
     first, second = await dm.add_goblin(0.5, 0.5), await dm.add_goblin(0.5, 3.5)
 
-    store = SessionStore(redis)
     for step in range(1, 21):
         x = 0.5 + step * 0.5
         acks = await asyncio.gather(

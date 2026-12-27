@@ -1,4 +1,4 @@
-"""Validated shapes of the messages clients send. Anything else is rejected before it reaches Redis."""
+"""Validated shapes of the messages clients send. Anything else is rejected before it reaches the database."""
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field

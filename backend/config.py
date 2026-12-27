@@ -5,7 +5,8 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-REDIS_URL = getenv("REDIS_URL", "redis://redis:6379")
+# The PostgreSQL database (SQLAlchemy URL, asyncpg driver). The default suits docker-compose.
+DATABASE_URL = getenv("DATABASE_URL", "postgresql+asyncpg://encounter:encounter@postgres:5432/encounter")
 
 # Frontend origins allowed to call the API and open sockets (comma-separated).
 ALLOWED_ORIGINS = [

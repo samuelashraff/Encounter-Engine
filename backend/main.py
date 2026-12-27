@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import logging
 from contextlib import asynccontextmanager
 
@@ -6,46 +7,57 @@ import socketio
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from redis import asyncio as aioredis
-from redis.exceptions import RedisError
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 import config
 from exceptions import CatalogLoadingException
 from handlers import register_handlers
 from monsters import MonsterCatalog
-from store import SessionStore
+from store import CatalogCache, SessionStore
 
 logger = logging.getLogger("uvicorn.error")
 
+# How often expired sessions are removed from the database. (Expired sessions are treated as
+# gone straight away; this only reclaims their rows.)
+CLEANUP_INTERVAL_SECONDS = 60 * 60
 
-def create_app(redis=None, catalog: MonsterCatalog | None = None):
-    """Build the ASGI app (FastAPI wrapped in Socket.IO). Tests pass a fake Redis and catalog."""
-    owns_redis = redis is None
-    if redis is None:
-        redis = aioredis.from_url(config.REDIS_URL, decode_responses=True)
+
+async def remove_expired_sessions(store: SessionStore) -> None:
+    while True:
+        try:
+            if removed := await store.delete_expired():
+                logger.info("Removed %d expired session(s)", removed)
+        except Exception:  # keep the loop alive if the database is briefly unavailable
+            logger.exception("Could not remove expired sessions")
+        await asyncio.sleep(CLEANUP_INTERVAL_SECONDS)
+
+
+def create_app(engine: AsyncEngine | None = None, catalog: MonsterCatalog | None = None):
+    """Build the ASGI app (FastAPI wrapped in Socket.IO). Tests pass their own database engine
+    and catalog. The database must already be migrated (`alembic upgrade head`)."""
+    owns_engine = engine is None
+    if engine is None:
+        engine = create_async_engine(config.DATABASE_URL, pool_pre_ping=True)
     if catalog is None:
-        catalog = MonsterCatalog(redis)
+        catalog = MonsterCatalog(CatalogCache(engine))
 
     sio = socketio.AsyncServer(async_mode='asgi', cors_allowed_origins=config.ALLOWED_ORIGINS)
-    store = SessionStore(redis, ttl_seconds=config.SESSION_TTL_SECONDS)
+    store = SessionStore(engine, ttl_seconds=config.SESSION_TTL_SECONDS)
     register_handlers(sio, store, catalog)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        # No sockets survive a restart, so any recorded presence is stale. Clients rejoin as they
-        # reconnect. Don't fail startup if Redis isn't up yet (compose may start us first).
-        try:
-            await store.clear_presence()
-        except RedisError as exc:
-            logger.warning("Could not clear stale presence at startup: %s", exc)
-
         # Load the monster catalog in the background so startup isn't blocked on the D&D API.
-        loader = None if catalog.ready else asyncio.create_task(catalog.load_until_ready())
+        background = [asyncio.create_task(remove_expired_sessions(store))]
+        if not catalog.ready:
+            background.append(asyncio.create_task(catalog.load_until_ready()))
         yield
-        if loader is not None:
-            loader.cancel()
-        if owns_redis:
-            await redis.aclose()
+        for task in background:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        if owns_engine:
+            await engine.dispose()
 
     app = FastAPI(lifespan=lifespan)
     app.add_middleware(

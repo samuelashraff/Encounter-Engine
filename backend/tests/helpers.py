@@ -4,6 +4,7 @@ import uuid
 
 import httpx
 import socketio
+from sqlalchemy import text
 
 # Monsters as the D&D 5e GraphQL API returns them.
 RAW_MONSTERS = [
@@ -19,6 +20,13 @@ GOBLIN = {"index": "goblin", "name": "Goblin", "image": "/api/images/monsters/go
 
 # What a player joins with when a test doesn't care about their HP.
 PLAYER_HP = {"max_hp": 20, "current_hp": 20}
+
+
+async def make_idle(engine, session_id: str, seconds: int) -> None:
+    """Pretend nothing has happened in the session for `seconds` (for expiry tests)."""
+    async with engine.begin() as conn:
+        await conn.execute(text("UPDATE sessions SET updated_at = now() - make_interval(secs => :s) WHERE id = :id"),
+                           {"s": seconds, "id": session_id})
 
 
 def error(code: str) -> dict:

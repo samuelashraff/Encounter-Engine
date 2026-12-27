@@ -22,12 +22,14 @@ And finally:
 
 ```bash
 pip install -r requirements.txt
-cp .env.example .env   # then adjust REDIS_URL / ALLOWED_ORIGINS if needed
+cp .env.example .env   # then set DATABASE_URL (see below) and ALLOWED_ORIGINS if needed
+alembic upgrade head   # bring the database schema up to date
 uvicorn main:socket_app --reload
 ```
 
-The backend needs a Redis server. The easiest way is `docker compose up redis` from the repo root,
-which exposes Redis on `localhost:6379`.
+The backend needs PostgreSQL. The easiest way is `docker compose up -d postgres` from the repo
+root, which exposes it on `localhost:5433` (`POSTGRES_PORT`); then use
+`DATABASE_URL=postgresql+asyncpg://encounter:encounter@localhost:5433/encounter`.
 
 To leave the virtual environment:
 
@@ -35,15 +37,32 @@ To leave the virtual environment:
 deactivate
 ```
 
+## Database migrations
+
+The schema is defined in `db.py`, and every change to it is an Alembic migration in
+`migrations/versions/`, applied in order by `alembic upgrade head` (the Docker setup runs this on
+every start). To change the schema:
+
+1. Edit the tables in `db.py`.
+2. `alembic revision -m "describe the change"`, then write its `upgrade()` and `downgrade()`
+   (or add `--autogenerate` to draft them from a database at the previous version).
+3. Run the tests: they apply every migration to an empty database, and fail if the result
+   doesn't match `db.py`.
+
 ## Tests
 
-The tests use an in-memory fake Redis and a fake monster API, so they need neither Redis nor
-internet access:
+The tests use a real PostgreSQL database (they empty it, so never point them at real data) and a
+fake monster API, so they don't need internet access. With `docker compose up -d postgres`
+running, the `encounter_test` database is already there:
 
 ```bash
 pip install -r requirements-dev.txt
 python -m pytest
 ```
+
+To use another database, set `TEST_DATABASE_URL` (default
+`postgresql+asyncpg://encounter:encounter@localhost:5433/encounter_test`). CI runs the same tests
+against a Postgres service container.
 
 ## Socket events
 

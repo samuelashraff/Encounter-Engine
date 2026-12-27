@@ -3,7 +3,6 @@ board until they're moved onto it. The DM gets none; monsters can't go in the st
 import json
 
 from board import BENCH_SLOTS, spot_for_new_player
-from store import SessionStore
 from tests.helpers import PLAYER_HP, error
 
 OFF_BOARD = error("off_board")
@@ -118,11 +117,3 @@ def test_spot_for_new_player_prefers_the_starting_area():
     everywhere = bench + [{"id": f"b{c}{r}", "kind": "player", "zone": "board", "x": c + 0.5, "y": r + 0.5}
                           for c in range(3) for r in range(2)]
     assert spot_for_new_player(everywhere, session) is None
-
-
-async def test_positions_saved_before_zones_are_on_the_board(redis):
-    store = SessionStore(redis)
-    session = await store.create_session("Old")
-    await redis.hset(f"session:{session['id']}:tokens", "abc", json.dumps({"id": "abc", "kind": "monster", "monster": {}}))
-    await redis.hset(f"session:{session['id']}:positions", "abc", json.dumps({"x": 1.5, "y": 1.5}))
-    assert (await store.list_tokens(session["id"]))[0]["zone"] == "board"

@@ -3,6 +3,8 @@ every token's HP; players see every player's HP, but of a monster only whether i
 The DM can change anyone's HP, a player only their own."""
 import json
 
+from sqlalchemy import text
+
 from tests.helpers import error
 
 GOBLIN_FULL = {"current": 7, "max": 7}
@@ -117,12 +119,13 @@ async def test_setting_hp_outright(new_player):
         "hp_out_of_range")
 
 
-async def test_tokens_from_before_hp_existed(new_player, redis):
+async def test_tokens_from_before_hp_existed(new_player, engine):
     dm = await new_player()
     session_id = await dm.create_as_dm()
     goblin = await dm.add_goblin(5.5, 5.5)
     # Forget its HP, as for a token placed before HP was tracked.
-    await redis.delete(f"session:{session_id}:hp")
+    async with engine.begin() as conn:
+        await conn.execute(text("UPDATE tokens SET hp_current = NULL, hp_max = NULL"))
     assert (await dm.join(session_id))["tokens"][0]["hp"] is None
 
     assert await dm.call("change_hp", change(goblin, -1)) == error("hp_not_set")
@@ -130,14 +133,14 @@ async def test_tokens_from_before_hp_existed(new_player, redis):
     assert (await dm.call("change_hp", change(goblin, -1)))["hp"] == {"current": 4, "max": 7}
 
 
-async def test_a_replaced_player_token_starts_with_the_hp_they_joined_with(new_player, redis):
+async def test_a_replaced_player_token_starts_with_the_hp_they_joined_with(new_player, store):
     dm = await new_player()
     session_id = await dm.create_as_dm()
     thorin, thorins = await join_as_player(new_player, session_id, "Thorin", max_hp=30, current_hp=24)
     await thorin.call("change_hp", change(thorins, -14))
 
     assert (await dm.call("remove_token", {"token_id": thorins["id"]}))["ok"]
-    assert await redis.hgetall(f"session:{session_id}:hp") == {}  # its HP went with it
+    assert all(t["id"] != thorins["id"] for t in await store.list_tokens(session_id))  # HP and all
 
     back = await new_player(thorin.player_id)
     state = await back.join(session_id)
