@@ -7,7 +7,7 @@ import pytest
 import uvicorn
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import text
+from sqlalchemy import make_url, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -21,10 +21,29 @@ TEST_DATABASE_URL = os.getenv(
     "TEST_DATABASE_URL", "postgresql+asyncpg://encounter:encounter@localhost:5433/encounter_test")
 
 
+async def create_test_database_if_missing() -> None:
+    """Create the test database on its server if it isn't there yet, so the tests work against
+    any Postgres (the test user needs permission to create databases)."""
+    url = make_url(TEST_DATABASE_URL)
+    # CREATE DATABASE can't run in a transaction, so connect in autocommit mode, to the
+    # "postgres" database every server has.
+    server = create_async_engine(url.set(database="postgres"), isolation_level="AUTOCOMMIT", poolclass=NullPool)
+    try:
+        async with server.connect() as conn:
+            exists = await conn.scalar(text("SELECT 1 FROM pg_database WHERE datname = :name"),
+                                       {"name": url.database})
+            if not exists:
+                name = conn.dialect.identifier_preparer.quote(url.database)
+                await conn.execute(text(f"CREATE DATABASE {name}"))
+    finally:
+        await server.dispose()
+
+
 @pytest.fixture(scope="session", autouse=True)
 def migrated_database():
-    """Once per run: undo and redo every migration, so the schema is exactly what the
-    migrations build (and the downgrades get exercised too)."""
+    """Once per run: create the test database if needed, then undo and redo every migration,
+    so the schema is exactly what the migrations build (and the downgrades get exercised too)."""
+    asyncio.run(create_test_database_if_missing())
     alembic = Config()
     alembic.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "migrations"))
     alembic.set_main_option("sqlalchemy.url", TEST_DATABASE_URL)

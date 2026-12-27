@@ -52,8 +52,9 @@ every start). To change the schema:
 ## Tests
 
 The tests use a real PostgreSQL database (they empty it, so never point them at real data) and a
-fake monster API, so they don't need internet access. With `docker compose up -d postgres`
-running, the `encounter_test` database is already there:
+fake monster API, so they don't need internet access. They create their database,
+`encounter_test`, on the server if it isn't there yet; with `docker compose up -d postgres`
+running, that's all the setup there is:
 
 ```bash
 pip install -r requirements-dev.txt
