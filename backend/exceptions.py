@@ -118,6 +118,20 @@ class OwnHpOnlyException(PermissionDeniedException):
     code = "own_hp_only"
 
 
+class OnlyDmRunsCombatException(PermissionDeniedException):
+    """Starting, beginning and ending combat, moving turns back, and ordering ties."""
+    code = "only_dm_runs_combat"
+
+
+class OwnInitiativeOnlyException(PermissionDeniedException):
+    code = "own_initiative_only"
+
+
+class NotYourTurnException(PermissionDeniedException):
+    """Players can end their own turn, not someone else's."""
+    code = "not_your_turn"
+
+
 class OnlyDmUsesEncountersException(PermissionDeniedException):
     """Saving the board as an encounter, or loading one onto it, is the DM's job."""
     code = "only_dm_encounters"
@@ -162,6 +176,39 @@ class UnknownMonsterException(AppException):
 class CatalogLoadingException(AppException):
     code = "catalog_loading"
     status_code = 503
+
+
+# --- combat (see combat.py) -----------------------------------------------------------------
+
+class NoCombatException(AppException):
+    code = "no_combat"
+
+
+class CombatInProgressException(AppException):
+    """Starting combat while there is one, or beginning one that has already begun."""
+    code = "combat_in_progress"
+
+
+class TurnsNotStartedException(AppException):
+    """Moving turns on before the DM has begun combat (everyone's still rolling)."""
+    code = "turns_not_started"
+
+
+class TurnChangedException(AppException):
+    """The turn someone asked to move on from isn't the current one any more (someone else
+    moved it on first)."""
+    code = "turn_changed"
+
+
+class NoOneCanActException(AppException):
+    """Nobody in the turn order can take a turn: no one has an initiative, or only downed
+    monsters do."""
+    code = "no_one_can_act"
+
+
+class NotTiedException(AppException):
+    """Only entries with the same initiative can swap places in the order."""
+    code = "not_tied"
 
 
 # --- saved encounters -----------------------------------------------------------------------

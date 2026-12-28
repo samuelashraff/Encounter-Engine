@@ -40,6 +40,15 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
     only_dm_encounters: 'Only the DM can save or load encounters.',
     encounter_not_found: 'That encounter no longer exists.',
     nothing_to_save: "There are no monsters on the board to save yet.",
+    only_dm_runs_combat: 'Only the DM can run combat.',
+    own_initiative_only: 'You can only set your own initiative.',
+    not_your_turn: "It's not your turn.",
+    no_combat: "There's no combat going on.",
+    combat_in_progress: 'Combat is already under way.',
+    turns_not_started: 'Turns start once the DM begins combat.',
+    turn_changed: 'The turn has already moved on.',
+    no_one_can_act: 'Nobody in the turn order can take a turn. Fill in initiatives, or end combat.',
+    not_tied: 'Only entries with the same initiative can swap places.',
     internal_error: 'Something went wrong on the server.',
 };
 

@@ -33,14 +33,19 @@ Saved encounters: the DM can save the monsters on the board under a name in thei
 which replaces the monsters there. Players' tokens stay put; a saved monster whose space a
 player's token now holds is skipped. Loaded monsters start at full health.
 
+Combat (combat.py): the DM starts it, everyone fills in their initiative (the DM anyone's, a
+player their own), the DM begins it, and turns go round: the DM moves them on (or back), and
+the player whose turn it is can end it. Players see the whole order, but not monsters'
+initiative numbers. Every change is broadcast as combat_changed, shaped per room like HP.
+
 Hit points: the DM sees every token's HP; players see every player's HP, but of a monster
 only whether it's down. That's enforced here, not just on screen: each socket is also in one
 of two rooms for its session, the DM's or the table's, and anything carrying HP is sent to each
 in the form it may see. Monster HP numbers never reach players' browsers.
 
 Server -> room broadcasts: token_added, token_moved, token_removed, hp_changed, players_changed
-(the player count and the cast: who's the DM, who plays whom, and who is connected), and
-session_deleted.
+(the player count and the cast: who's the DM, who plays whom, and who is connected),
+combat_changed, and session_deleted.
 """
 import functools
 import logging
@@ -49,22 +54,28 @@ from http.cookies import CookieError, SimpleCookie
 from pydantic import ValidationError
 from socketio.exceptions import ConnectionRefusedError
 
-from models import (AddToken, ChangeHp, ChooseRole, ConnectAuth, CreateSession, DeleteEncounter,
-                    DeleteSession, JoinSession, LeaveSession, ListEncounters, ListMySessions,
-                    LoadEncounter, MoveToken, RemoveToken, SaveEncounter, SetHp)
+from models import (AddToken, BeginCombat, ChangeHp, ChooseRole, ConnectAuth, CreateSession,
+                    DeleteEncounter, DeleteSession, EndCombat, JoinSession, LeaveSession,
+                    ListEncounters, ListMySessions, LoadEncounter, MoveInOrder, MoveToken,
+                    NextTurn, PreviousTurn, RemoveToken, SaveEncounter, SetHp, SetInitiative,
+                    StartCombat)
 from auth import LOGIN_COOKIE
 from board import in_zone, is_free, spot_for_new_player, token_squares
-from exceptions import (AppException, CatalogLoadingException, EncounterNotFoundException,
+from combat import describe, free_number, in_order, step
+from exceptions import (AppException, CatalogLoadingException, CombatInProgressException,
+                        EncounterNotFoundException,
                         HpNotSetException, HpOutOfRangeException, HpRequiredException,
                         InvalidRequestException, LoginRequiredException,
-                        NameRequiredException, NothingToSaveException, NotInSessionException,
-                        OffBoardException,
+                        NameRequiredException, NoCombatException, NoOneCanActException,
+                        NothingToSaveException, NotInSessionException, NotTiedException,
+                        OffBoardException, TurnChangedException, TurnsNotStartedException,
                         SessionExpiredException, SessionNotFoundException, SpaceTakenException,
                         StartingAreaIsForPlayersException, TokenNotFoundException,
                         UnknownMonsterException)
 from monsters import MonsterCatalog
-from permissions import (require_can_add_monster, require_can_edit_hp, require_can_move,
-                         require_can_remove, require_can_use_encounters)
+from permissions import (require_can_add_monster, require_can_edit_hp, require_can_end_turn,
+                         require_can_move, require_can_remove, require_can_run_combat,
+                         require_can_set_initiative, require_can_use_encounters)
 from store import AccountStore, EncounterStore, SessionStore, public_member, public_session
 
 logger = logging.getLogger("uvicorn.error")
@@ -99,6 +110,15 @@ def shown_token(token: dict, to_dm: bool) -> dict:
     if not to_dm and token["kind"] == "monster":
         shown["monster"] = {k: v for k, v in token["monster"].items() if k != "hp"}
     return shown
+
+
+def shown_combat(combat: dict | None, tokens: list[dict], to_dm: bool) -> dict | None:
+    """A combat (combat.describe) as a viewer may see it: players get the whole order, but
+    only players' initiative numbers, not monsters'."""
+    if combat is None or to_dm:
+        return combat
+    players = {t["id"] for t in tokens if t["kind"] == "player"}
+    return {**combat, "initiative": {k: v for k, v in combat["initiative"].items() if k in players}}
 
 
 def dm_room(session_id: str) -> str:
@@ -197,11 +217,28 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog, account
                      "name": member["name"]}
             hp = member.get("start_hp")  # what they joined with (None for older members)
             await board.add_token(token, x, y, zone, hp)
+            combat = await combat_snapshot(board)
         await broadcast_token_added(session_id, {**token, "x": x, "y": y, "zone": zone, "hp": hp})
+        await broadcast_combat(session_id, combat)  # in combat, they join the order unrolled
 
     async def broadcast_token_added(session_id: str, token: dict) -> None:
         await sio.emit("token_added", shown_token(token, True), room=dm_room(session_id))
         await sio.emit("token_added", shown_token(token, False), room=table_room(session_id))
+
+    async def combat_snapshot(board) -> tuple | None:
+        """The combat, its ranked initiatives and the tokens, inside a board transaction, to
+        broadcast once it commits; None if there's no combat."""
+        combat = await board.combat()
+        return (combat, await board.ranked(), await board.list_tokens()) if combat else None
+
+    async def broadcast_combat(session_id: str, snapshot: tuple | None, ended: bool = False) -> None:
+        """Send everyone the combat as they may see it (after a change). Does nothing for a
+        session without combat, unless it just `ended`."""
+        if snapshot is None and not ended:
+            return
+        combat, tokens = (describe(*snapshot), snapshot[2]) if snapshot else (None, [])
+        for to_dm, room in ((True, dm_room(session_id)), (False, table_room(session_id))):
+            await sio.emit("combat_changed", {"combat": shown_combat(combat, tokens, to_dm)}, room=room)
 
     async def broadcast_hp(session_id: str, token: dict, hp: dict) -> None:
         for to_dm, room in ((True, dm_room(session_id)), (False, table_room(session_id))):
@@ -253,9 +290,12 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog, account
         member = await member_of(sid, session_id)
         to_dm = member is not None and member["role"] == "dm"
         session = await store.get_session(session_id)
+        combat, ranked, tokens = await store.combat_view(session_id)
         return {
             "session": public_session(session) if session else None,
-            "tokens": [shown_token(t, to_dm) for t in await store.list_tokens(session_id)],
+            "tokens": [shown_token(t, to_dm) for t in tokens],
+            # The combat (see combat.describe), or None if there's none.
+            "combat": shown_combat(describe(combat, ranked, tokens), tokens, to_dm),
             **await players_state(session_id),
             # This player's role ({id, role, name}), or None until they choose one.
             "you": public_member(member) if member else None,
@@ -368,11 +408,15 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog, account
         # Monsters start at full health: the catalog's hit points.
         hp = {"current": monster["hp"], "max": monster["hp"]} if monster.get("hp") else None
         async with store.board(session_id) as board:
-            if not is_free(await board.list_tokens(), "board", request.x, request.y, token_squares(token)):
+            tokens = await board.list_tokens()
+            if not is_free(tokens, "board", request.x, request.y, token_squares(token)):
                 raise SpaceTakenException()
+            token["number"] = free_number(tokens, monster["index"])  # "Goblin 2"
             await board.add_token(token, request.x, request.y, "board", hp)
+            combat = await combat_snapshot(board)
         placed = {**token, "x": request.x, "y": request.y, "zone": "board", "hp": hp}
         await broadcast_token_added(session_id, placed)
+        await broadcast_combat(session_id, combat)  # in combat, it joins the order unrolled
         return ok(token=placed)  # only the DM can add monsters, so the full view
 
     @event("move_token")
@@ -404,9 +448,14 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog, account
         request = parse(RemoveToken, data)
         session_id = (await require_session(sid))["id"]
         require_can_remove(await member_of(sid, session_id))
+        async with store.board(session_id) as board:
+            await pass_turn_if_theirs(board, request.token_id)
+            removed = await board.remove_token(request.token_id)
+            combat = await combat_snapshot(board)
         # Removing a token someone else already removed is fine; only broadcast real removals.
-        if await store.remove_token(session_id, request.token_id):
+        if removed:
             await sio.emit("token_removed", {"token_id": request.token_id}, room=session_id)
+            await broadcast_combat(session_id, combat)
         return ok()
 
     # --- hit points -----------------------------------------------------------------------
@@ -473,10 +522,14 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog, account
             raise EncounterNotFoundException()
         placed, skipped = [], 0
         async with store.board(session_id) as board:
+            for token in await board.list_tokens():  # the monsters' turns pass to whoever's next
+                if token["kind"] == "monster":
+                    await pass_turn_if_theirs(board, token["id"])
             removed = await board.remove_monsters()
             occupied = await board.list_tokens()  # the players' tokens, then each monster placed
             for saved in encounter["monsters"]:
                 token = {"id": store.new_token_id(), "kind": "monster", "monster": saved["monster"]}
+                token["number"] = free_number(occupied, saved["monster"].get("index"))
                 x, y = saved["x"], saved["y"]
                 # Skip a monster whose space a player's token holds now (or that's off this board).
                 if not in_zone(session, "board", x, y) or not is_free(occupied, "board", x, y, token_squares(token)):
@@ -487,10 +540,12 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog, account
                 token = {**token, "x": x, "y": y, "zone": "board", "hp": hp}
                 occupied.append(token)
                 placed.append(token)
+            combat = await combat_snapshot(board)
         for token_id in removed:
             await sio.emit("token_removed", {"token_id": token_id}, room=session_id)
         for token in placed:
             await broadcast_token_added(session_id, token)
+        await broadcast_combat(session_id, combat)
         return ok(placed=len(placed), skipped=skipped)
 
     @event("delete_encounter")
@@ -498,4 +553,140 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog, account
         request = parse(DeleteEncounter, data)
         if not await encounter_store.delete(await require_user_id(sid), request.encounter_id):
             raise EncounterNotFoundException()
+        return ok()
+
+    # --- combat (see combat.py) -----------------------------------------------------------
+
+    async def pass_turn_if_theirs(board, token_id: str) -> None:
+        """Before a token leaves the order (removed, or its initiative cleared): if it's its
+        turn, the turn passes to whoever's next (or to nobody, if no one else can act)."""
+        combat = await board.combat()
+        if combat is None or combat["turn"] != token_id:
+            return
+        tokens, ranked = await board.list_tokens(), await board.ranked()
+        following = step(in_order(ranked, tokens), token_id, combat["round"])
+        if following is None or following[0] == token_id:
+            await board.update_combat(turn_token_id=None)
+        else:
+            await board.update_combat(turn_token_id=following[0], round=following[1])
+
+    async def require_combat(board) -> dict:
+        combat = await board.combat()
+        if combat is None:
+            raise NoCombatException()
+        return combat
+
+    @event("start_combat")
+    async def start_combat(sid, data):
+        parse(StartCombat, data)
+        session_id = (await require_session(sid))["id"]
+        require_can_run_combat(await member_of(sid, session_id))
+        async with store.board(session_id) as board:
+            if await board.combat() is not None:
+                raise CombatInProgressException()
+            await board.start_combat()
+            combat = await combat_snapshot(board)
+        await broadcast_combat(session_id, combat)
+        return ok()
+
+    @event("set_initiative")
+    async def set_initiative(sid, data):
+        request = parse(SetInitiative, data)
+        session_id = (await require_session(sid))["id"]
+        member = await member_of(sid, session_id)
+        async with store.board(session_id) as board:
+            await require_combat(board)
+            token = next((t for t in await board.list_tokens() if t["id"] == request.token_id), None)
+            if token is None:
+                raise TokenNotFoundException()
+            require_can_set_initiative(member, token)
+            if request.initiative is None:  # leaving the order
+                await pass_turn_if_theirs(board, token["id"])
+            await board.set_initiative(token["id"], request.initiative)
+            combat = await combat_snapshot(board)
+        await broadcast_combat(session_id, combat)
+        return ok()
+
+    @event("move_in_order")
+    async def move_in_order(sid, data):
+        request = parse(MoveInOrder, data)
+        session_id = (await require_session(sid))["id"]
+        require_can_run_combat(await member_of(sid, session_id))
+        async with store.board(session_id) as board:
+            await require_combat(board)
+            ranked = await board.ranked()
+            ids = [token_id for token_id, _ in ranked]
+            if request.token_id not in ids:
+                raise NotTiedException()
+            here = ids.index(request.token_id)
+            there = here - 1 if request.direction == "up" else here + 1
+            if not 0 <= there < len(ids) or ranked[there][1] != ranked[here][1]:
+                raise NotTiedException()
+            # Put the tied group in its current order with the two swapped (higher goes first).
+            tied = [token_id for token_id, initiative in ranked if initiative == ranked[here][1]]
+            a, b = tied.index(ids[here]), tied.index(ids[there])
+            tied[a], tied[b] = tied[b], tied[a]
+            await board.set_tiebreaks({token_id: len(tied) - position for position, token_id in enumerate(tied)})
+            combat = await combat_snapshot(board)
+        await broadcast_combat(session_id, combat)
+        return ok()
+
+    @event("begin_combat")
+    async def begin_combat(sid, data):
+        parse(BeginCombat, data)
+        session_id = (await require_session(sid))["id"]
+        require_can_run_combat(await member_of(sid, session_id))
+        async with store.board(session_id) as board:
+            if (await require_combat(board))["phase"] == "running":
+                raise CombatInProgressException()
+            first = step(in_order(await board.ranked(), await board.list_tokens()), None, 0)
+            if first is None:
+                raise NoOneCanActException()
+            await board.update_combat(phase="running", turn_token_id=first[0], round=first[1])
+            combat = await combat_snapshot(board)
+        await broadcast_combat(session_id, combat)
+        return ok()
+
+    async def move_turn(sid, from_token_id: str | None, forwards: bool) -> None:
+        session_id = (await require_session(sid))["id"]
+        member = await member_of(sid, session_id)
+        async with store.board(session_id) as board:
+            combat = await require_combat(board)
+            if combat["phase"] != "running":
+                raise TurnsNotStartedException()
+            if combat["turn"] != from_token_id:  # someone else moved it on first
+                raise TurnChangedException()
+            tokens = await board.list_tokens()
+            if forwards:  # the DM, or the player whose turn it is (ending it)
+                require_can_end_turn(member, next((t for t in tokens if t["id"] == combat["turn"]), None))
+            else:
+                require_can_run_combat(member)
+            moved = step(in_order(await board.ranked(), tokens), combat["turn"], combat["round"], forwards)
+            if moved is None:
+                raise NoOneCanActException()
+            await board.update_combat(turn_token_id=moved[0], round=moved[1])
+            snapshot = await combat_snapshot(board)
+        await broadcast_combat(session_id, snapshot)
+
+    @event("next_turn")
+    async def next_turn(sid, data):
+        request = parse(NextTurn, data)
+        await move_turn(sid, request.from_token_id, forwards=True)
+        return ok()
+
+    @event("previous_turn")
+    async def previous_turn(sid, data):
+        request = parse(PreviousTurn, data)
+        await move_turn(sid, request.from_token_id, forwards=False)
+        return ok()
+
+    @event("end_combat")
+    async def end_combat(sid, data):
+        parse(EndCombat, data)
+        session_id = (await require_session(sid))["id"]
+        require_can_run_combat(await member_of(sid, session_id))
+        async with store.board(session_id) as board:
+            await require_combat(board)
+            await board.end_combat()
+        await broadcast_combat(session_id, None, ended=True)
         return ok()

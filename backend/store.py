@@ -26,7 +26,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from auth import LOGIN_DAYS, new_login_token, token_hash
-from db import auth_sessions, encounters, members, monster_catalog, sessions, tokens, users
+from db import auth_sessions, combats, encounters, members, monster_catalog, sessions, tokens, users
 from exceptions import (DmTakenException, EmailTakenException, NotSessionOwnerException,
                         SessionExpiredException, SessionNotFoundException)
 
@@ -60,10 +60,12 @@ def _member_from(row) -> dict:
 
 
 def _token_from(row) -> dict:
-    """A token as the handlers know it: {id, kind, monster | owner+name, x, y, zone, hp}."""
+    """A token as the handlers know it: {id, kind, monster+number | owner+name, x, y, zone, hp}.
+    (Its initiative belongs to the combat: see Board.ranked.)"""
     token = {"id": row.id, "kind": row.kind}
     if row.kind == "monster":
         token["monster"] = row.monster
+        token["number"] = row.number
     else:
         token["owner"] = row.owner
         token["name"] = row.name
@@ -86,8 +88,8 @@ class Board:
                         hp: dict | None = None) -> None:
         await self._conn.execute(insert(tokens).values(
             id=token["id"], session_id=self._session_id, kind=token["kind"],
-            monster=token.get("monster"), owner=token.get("owner"), name=token.get("name"),
-            x=x, y=y, zone=zone,
+            monster=token.get("monster"), number=token.get("number"), owner=token.get("owner"),
+            name=token.get("name"), x=x, y=y, zone=zone,
             hp_current=hp["current"] if hp else None, hp_max=hp["max"] if hp else None,
         ))
 
@@ -98,12 +100,59 @@ class Board:
             .values(x=x, y=y, zone=zone).returning(tokens.c.id))
         return result.first() is not None
 
+    async def remove_token(self, token_id: str) -> bool:
+        """Returns True if the token existed and was removed (its HP goes with it)."""
+        result = await self._conn.execute(
+            delete(tokens).where(tokens.c.id == token_id, tokens.c.session_id == self._session_id))
+        return result.rowcount > 0
+
     async def remove_monsters(self) -> list[str]:
         """Remove every monster (players' tokens stay). Returns the removed tokens' ids."""
         result = await self._conn.execute(
             delete(tokens).where(tokens.c.session_id == self._session_id, tokens.c.kind == "monster")
             .returning(tokens.c.id))
         return [row.id for row in result]
+
+    # --- combat (see combat.py) -------------------------------------------------------------
+
+    async def combat(self) -> dict | None:
+        return await self._store._combat(self._conn, self._session_id)
+
+    async def ranked(self) -> list[tuple[str, int]]:
+        return await self._store._ranked(self._conn, self._session_id)
+
+    async def start_combat(self) -> None:
+        """Start rolling initiative, from scratch."""
+        await self._clear_initiatives()
+        await self._conn.execute(insert(combats).values(id=new_id(), session_id=self._session_id, phase="rolling"))
+
+    async def update_combat(self, **values) -> None:
+        """Change the combat's phase, round and/or turn_token_id."""
+        await self._conn.execute(update(combats).where(combats.c.session_id == self._session_id).values(**values))
+
+    async def end_combat(self) -> None:
+        await self._conn.execute(delete(combats).where(combats.c.session_id == self._session_id))
+        await self._clear_initiatives()
+
+    async def set_initiative(self, token_id: str, initiative: int | None) -> bool:
+        """Set (or, with None, clear) a token's initiative; any tie-break order for it starts
+        over. Returns False if there's no such token."""
+        result = await self._conn.execute(
+            update(tokens).where(tokens.c.id == token_id, tokens.c.session_id == self._session_id)
+            .values(initiative=initiative, initiative_tiebreak=0).returning(tokens.c.id))
+        return result.first() is not None
+
+    async def set_tiebreaks(self, tiebreaks: dict[str, int]) -> None:
+        """The DM's order among tied tokens: {token_id: tie-break}, higher goes first."""
+        for token_id, tiebreak in tiebreaks.items():
+            await self._conn.execute(
+                update(tokens).where(tokens.c.id == token_id, tokens.c.session_id == self._session_id)
+                .values(initiative_tiebreak=tiebreak))
+
+    async def _clear_initiatives(self) -> None:
+        await self._conn.execute(
+            update(tokens).where(tokens.c.session_id == self._session_id)
+            .values(initiative=None, initiative_tiebreak=0))
 
 
 class SessionStore:
@@ -305,6 +354,29 @@ class SessionStore:
             select(tokens).where(tokens.c.session_id == session_id).order_by(tokens.c.seq))).all()
         return [_token_from(row) for row in rows]
 
+    async def _combat(self, conn: AsyncConnection, session_id: str) -> dict | None:
+        """The session's combat: {phase, round, turn} (turn: whose, a token id or None), or
+        None if there's no combat."""
+        row = (await conn.execute(
+            select(combats.c.phase, combats.c.round, combats.c.turn_token_id)
+            .where(combats.c.session_id == session_id))).first()
+        return {"phase": row.phase, "round": row.round, "turn": row.turn_token_id} if row else None
+
+    async def _ranked(self, conn: AsyncConnection, session_id: str) -> list[tuple[str, int]]:
+        """(token id, initiative) for every token that has an initiative, in turn order (see
+        combat.py)."""
+        rows = (await conn.execute(
+            select(tokens.c.id, tokens.c.initiative)
+            .where(tokens.c.session_id == session_id, tokens.c.initiative.is_not(None))
+            .order_by(tokens.c.initiative.desc(), tokens.c.initiative_tiebreak.desc(), tokens.c.seq))).all()
+        return [(row.id, row.initiative) for row in rows]
+
+    async def combat_view(self, session_id: str) -> tuple[dict | None, list[tuple[str, int]], list[dict]]:
+        """The combat (or None), the ranked initiatives and the tokens, read together."""
+        async with self._engine.connect() as conn:
+            return (await self._combat(conn, session_id), await self._ranked(conn, session_id),
+                    await self._list_tokens(conn, session_id))
+
     async def list_tokens(self, session_id: str) -> list[dict]:
         """Every token with its position and HP ({current, max}, or None if it has none). This is
         the full picture: redact monster HP before sending it to players (see handlers.py)."""
@@ -321,14 +393,6 @@ class SessionStore:
                          zone: str = "board") -> bool:
         async with self.board(session_id) as board:
             return await board.move_token(token_id, x, y, zone)
-
-    async def remove_token(self, session_id: str, token_id: str) -> bool:
-        """Returns True if the token existed and was removed (its HP goes with it)."""
-        async with self._engine.begin() as conn:
-            result = await conn.execute(
-                delete(tokens).where(tokens.c.id == token_id, tokens.c.session_id == session_id))
-            await self._touch(conn, session_id)
-        return result.rowcount > 0
 
     # --- hit points -----------------------------------------------------------------------
 

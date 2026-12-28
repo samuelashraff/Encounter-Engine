@@ -86,7 +86,7 @@ async def test_token_lifecycle_uses_server_side_monster_data(new_player):
 
     token = await dm.add_goblin(0.25, 0.75)
     assert re.fullmatch(UUID_PATTERN, token["id"])
-    assert token == {"id": token["id"], "kind": "monster", "monster": GOBLIN,
+    assert token == {"id": token["id"], "kind": "monster", "monster": GOBLIN, "number": 1,
                      "x": 0.25, "y": 0.75, "zone": "board", "hp": {"current": 7, "max": 7}}
     # Players only learn whether a monster is down, not its HP (see test_hp.py).
     goblin_without_hp = {k: v for k, v in GOBLIN.items() if k != "hp"}

@@ -95,6 +95,8 @@ export type ErrorCode =
     | 'unknown_monster' | 'catalog_loading'
     | 'login_required' | 'email_taken' | 'invalid_credentials' | 'weak_password' | 'too_many_attempts'
     | 'not_session_owner' | 'only_dm_encounters' | 'encounter_not_found' | 'nothing_to_save'
+    | 'only_dm_runs_combat' | 'own_initiative_only' | 'not_your_turn' | 'no_combat' | 'combat_in_progress'
+    | 'turns_not_started' | 'turn_changed' | 'no_one_can_act' | 'not_tied'
     | 'internal_error';
 
 /** `detail` is extra information for developers (e.g. which field was invalid), not for users. */
