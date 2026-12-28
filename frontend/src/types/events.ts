@@ -10,7 +10,9 @@ export interface BoardSize {
 }
 
 export interface SessionInfo extends BoardSize {
-    id: string;
+    /** What players type and share to join, and what's in the URL. (The server keeps the
+     * session's actual id, a UUID, to itself.) */
+    code: string;
     title: string;
 }
 
@@ -91,12 +93,34 @@ export type ErrorCode =
     | 'hp_out_of_range' | 'hp_not_set'
     | 'off_board' | 'space_taken' | 'starting_area_players_only' | 'token_not_found'
     | 'unknown_monster' | 'catalog_loading'
+    | 'login_required' | 'email_taken' | 'invalid_credentials' | 'weak_password' | 'too_many_attempts'
+    | 'not_session_owner' | 'only_dm_encounters' | 'encounter_not_found' | 'nothing_to_save'
     | 'internal_error';
 
 /** `detail` is extra information for developers (e.g. which field was invalid), not for users. */
 export interface ErrorPayload {
     code: ErrorCode;
     detail?: string;
+}
+
+/** One of your sessions, for "My sessions" on the home page. */
+export interface OwnedSession {
+    code: string;
+    title: string;
+    /** ISO timestamps. updated_at moves with every change and visit. */
+    created_at: string;
+    updated_at: string;
+    /** How many people are in it right now. */
+    online: number;
+}
+
+/** A saved encounter (the monsters on a board, kept in your account), without its monsters. */
+export interface EncounterSummary {
+    id: string;
+    name: string;
+    monster_count: number;
+    /** ISO timestamp of when it was last saved. */
+    updated_at: string;
 }
 
 export type Ack<T = object> = ({ ok: true } & T) | { ok: false; error: ErrorPayload };
@@ -114,7 +138,7 @@ export type ChooseRolePayload =
 
 export interface ClientToServerEvents {
     create_session: (payload: { title: string }, ack: (res: Ack<{ session: SessionInfo }>) => void) => void;
-    join_session: (payload: { session_id: string }, ack: (res: Ack<SessionState>) => void) => void;
+    join_session: (payload: { code: string }, ack: (res: Ack<SessionState>) => void) => void;
     leave_session: (payload: Record<string, never>, ack: (res: Ack) => void) => void;
     add_token: (payload: { monster_index: string; x: number; y: number }, ack: (res: Ack<{ token: Token }>) => void) => void;
     move_token: (payload: { token_id: string; x: number; y: number; zone: Zone }, ack: (res: Ack) => void) => void;
@@ -123,6 +147,16 @@ export interface ClientToServerEvents {
     /** Damage (negative delta) or heal; HP stays between 0 and max. */
     change_hp: (payload: { token_id: string; delta: number }, ack: (res: Ack<{ hp: HitPoints }>) => void) => void;
     set_hp: (payload: { token_id: string; current: number; max: number }, ack: (res: Ack<{ hp: HitPoints }>) => void) => void;
+    /** Your sessions (logged in only), most recently active first. */
+    list_my_sessions: (payload: Record<string, never>, ack: (res: Ack<{ sessions: OwnedSession[] }>) => void) => void;
+    /** Only the session's owner may; everyone in it gets session_deleted. */
+    delete_session: (payload: { code: string }, ack: (res: Ack) => void) => void;
+    list_encounters: (payload: Record<string, never>, ack: (res: Ack<{ encounters: EncounterSummary[] }>) => void) => void;
+    /** The DM saves the monsters on the board; a name already used replaces that encounter. */
+    save_encounter: (payload: { name: string }, ack: (res: Ack<{ encounter: EncounterSummary; replaced: boolean }>) => void) => void;
+    /** Replaces the monsters on the board. `skipped`: monsters whose space a player's token holds. */
+    load_encounter: (payload: { encounter_id: string }, ack: (res: Ack<{ placed: number; skipped: number }>) => void) => void;
+    delete_encounter: (payload: { encounter_id: string }, ack: (res: Ack) => void) => void;
 }
 
 export interface ServerToClientEvents {
@@ -131,6 +165,8 @@ export interface ServerToClientEvents {
     token_removed: (payload: { token_id: string }) => void;
     hp_changed: (payload: { token_id: string; hp: HitPoints | HiddenHitPoints }) => void;
     players_changed: (payload: PlayersState) => void;
+    /** Its owner deleted the session you're in. */
+    session_deleted: (payload: { code: string }) => void;
 }
 
 export type AppSocket = Socket<ServerToClientEvents, ClientToServerEvents>;

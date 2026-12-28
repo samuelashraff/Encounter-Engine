@@ -1,12 +1,25 @@
 # Settings below can be overridden from a .env file next to this file (see .env.example).
 services:
-  redis:
-    image: redis:7
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      - POSTGRES_USER=encounter
+      - POSTGRES_PASSWORD=encounter
+      - POSTGRES_DB=encounter
     ports:
-      - "6379:6379"
+      # On your machine: 5433, not Postgres's usual 5432, which a local Postgres often has.
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data  # keeps the data across restarts
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U encounter -d encounter"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
   backend:
-    depends_on: 
-      - redis
+    depends_on:
+      postgres:
+        condition: service_healthy
     build:
       context: ./backend
     working_dir: /app   # Set in Dockerfile as well, but not harmful to repeat here.
@@ -14,12 +27,14 @@ services:
       - ./backend:/app  # Mount backend source folder so code changes reflect immediately.
     ports:
       - "8000:8000"
-    command: uvicorn main:socket_app --host 0.0.0.0 --port 8000 --reload
+    # Bring the database schema up to date, then start the server.
+    command: sh -c "alembic upgrade head && exec uvicorn main:socket_app --host 0.0.0.0 --port 8000 --reload"
     environment:
       - PYTHONUNBUFFERED=1  # logs appear in real-time in Docker logs
-      - REDIS_URL=redis://redis:6379
+      - DATABASE_URL=postgresql+asyncpg://encounter:encounter@postgres:5432/encounter
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:5173}
       - SESSION_TTL_SECONDS=${SESSION_TTL_SECONDS:-86400}
+      - COOKIE_SECURE=${COOKIE_SECURE:-false}
 
   frontend:
     depends_on:
@@ -36,3 +51,6 @@ services:
     environment:
       - NODE_ENV=development
       - VITE_BACKEND_URL=${VITE_BACKEND_URL:-}
+
+volumes:
+  pgdata:

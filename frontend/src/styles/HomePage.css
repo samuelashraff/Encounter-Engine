@@ -33,6 +33,23 @@
   color: var(--mui-palette-text-secondary);
 }
 
+/* Shown instead of the create form to guests: creating a session needs an account. */
+.home-create-login {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.home-create-login-text {
+  margin: 0;
+  color: var(--mui-palette-text-secondary);
+}
+.home-create-login-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 4px;
+}
+
 /* The code field and the Join button share a row; the button stretches to the field's height. */
 .home-join-row {
   display: flex;
@@ -97,6 +114,22 @@
 }
 .home-recent-meta {
   font-size: 0.75rem;
+  color: var(--mui-palette-text-secondary);
+}
+
+/* "My sessions": the session's link fills the row; its delete button sits at the end. */
+.home-mine-item {
+  display: flex;
+  align-items: center;
+  padding-right: 8px;
+}
+.home-mine-item .home-recent-link {
+  flex: 1;
+  min-width: 0;
+}
+.home-dialog-text {
+  margin: 0;
+  line-height: 1.5;
   color: var(--mui-palette-text-secondary);
 }
 

@@ -1,12 +1,23 @@
-import json
-
-import fakeredis
 import httpx
 import pytest
-from redis.exceptions import ConnectionError as RedisConnectionError
 
 from monsters import CACHE_KEY, CACHE_TTL_SECONDS, MonsterCatalog
 from tests.helpers import GOBLIN, RAW_MONSTERS, client_factory
+
+
+class MemoryCache:
+    """Stands in for the database cache (store.CatalogCache, tested in test_database.py)."""
+
+    def __init__(self):
+        self.data = {}
+        self.asked_max_age = None
+
+    async def get(self, key, max_age_seconds):
+        self.asked_max_age = max_age_seconds
+        return self.data.get(key)
+
+    async def set(self, key, value):
+        self.data[key] = value
 
 
 def api_ok(calls):
@@ -17,9 +28,9 @@ def api_ok(calls):
 
 
 async def test_fetches_normalises_sorts_and_caches():
-    redis = fakeredis.FakeAsyncRedis(decode_responses=True)
+    cache = MemoryCache()
     calls = []
-    catalog = MonsterCatalog(redis, client_factory(api_ok(calls)))
+    catalog = MonsterCatalog(cache, client_factory(api_ok(calls)))
     assert not catalog.ready
 
     assert await catalog.load()
@@ -28,16 +39,16 @@ async def test_fetches_normalises_sorts_and_caches():
     assert [m["name"] for m in catalog.monsters] == ["Aboleth", "Goblin"]
     assert catalog.get("goblin") == GOBLIN
     assert catalog.get("aboleth")["size"] == "large"
-    assert json.loads(await redis.get(CACHE_KEY)) == catalog.monsters
-    assert 0 < await redis.ttl(CACHE_KEY) <= CACHE_TTL_SECONDS
+    assert cache.data[CACHE_KEY] == catalog.monsters
+    assert cache.asked_max_age == CACHE_TTL_SECONDS  # a week-old catalog is refetched
 
 
 async def test_cached_catalog_skips_the_api():
-    redis = fakeredis.FakeAsyncRedis(decode_responses=True)
-    await MonsterCatalog(redis, client_factory(api_ok([]))).load()
+    cache = MemoryCache()
+    await MonsterCatalog(cache, client_factory(api_ok([]))).load()
 
     calls = []
-    catalog = MonsterCatalog(redis, client_factory(api_ok(calls)))
+    catalog = MonsterCatalog(cache, client_factory(api_ok(calls)))
     assert await catalog.load()
     assert calls == []
     assert catalog.get("aboleth")["hp"] == 135
@@ -69,15 +80,15 @@ async def test_api_failure_leaves_catalog_not_ready(handler):
     assert catalog.monsters is None
 
 
-class UnavailableRedis:
+class UnavailableCache:
     async def get(self, *args, **kwargs):
-        raise RedisConnectionError("redis down")
+        raise OSError("database down")
 
     async def set(self, *args, **kwargs):
-        raise RedisConnectionError("redis down")
+        raise OSError("database down")
 
 
-async def test_still_loads_when_redis_is_down():
-    catalog = MonsterCatalog(UnavailableRedis(), client_factory(api_ok([])))
+async def test_still_loads_when_the_cache_is_down():
+    catalog = MonsterCatalog(UnavailableCache(), client_factory(api_ok([])))
     assert await catalog.load()
     assert catalog.get("goblin")["name"] == "Goblin"

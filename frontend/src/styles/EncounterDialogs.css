@@ -1,0 +1,53 @@
+/* The save and load encounter dialogs. */
+.encounter-dialog-text {
+  margin: 0;
+  line-height: 1.5;
+  color: var(--mui-palette-text-secondary);
+}
+.encounter-dialog-status {
+  display: flex;
+  justify-content: center;
+  padding: 16px 0;
+}
+
+/* Saved encounters: name and details on the left, Load / delete on the right. */
+.encounter-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--mui-palette-divider);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.encounter-item {
+  min-height: 56px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px 8px 16px;
+}
+.encounter-item + .encounter-item {
+  border-top: 1px solid var(--mui-palette-divider);
+}
+.encounter-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.encounter-name {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.encounter-meta {
+  font-size: 0.75rem;
+  color: var(--mui-palette-text-secondary);
+}
+.encounter-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}

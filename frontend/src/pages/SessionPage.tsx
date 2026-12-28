@@ -8,6 +8,8 @@ import CombatGrid, { type CombatGridHandle } from '../components/CombatGrid';
 import EmptyBoardHint from '../components/EmptyBoardHint';
 import RoleDialog from '../components/RoleDialog';
 import TokenPopup from '../components/TokenPopup';
+import SaveEncounterDialog from '../components/SaveEncounterDialog';
+import LoadEncounterDialog from '../components/LoadEncounterDialog';
 import { useSocket } from '../context/useSocket';
 import { useSnackbar } from '../context/useSnackbar';
 import type { BoardSize, CastMember, ChooseRolePayload, Member, ServerToClientEvents, Token, Zone } from '../types/events';
@@ -33,7 +35,7 @@ function clampToBoard(board: BoardSize, x: number, y: number) {
 }
 
 function SessionPage() {
-    const { sessionId = '' } = useParams<{ sessionId: string }>();
+    const { sessionCode = '' } = useParams<{ sessionCode: string }>();
     const navigate = useNavigate();
     const { socket, connected } = useSocket();
     const showSnackbar = useSnackbar();
@@ -65,6 +67,10 @@ function SessionPage() {
     const selectedToken = selected && tokens.find(t => t.id === selected.tokenId);
     const closePopup = useCallback(() => setSelected(null), []);
 
+    // The DM's save / load encounter dialogs.
+    const [encounterDialog, setEncounterDialog] = useState<'save' | 'load' | null>(null);
+    const monstersOnBoard = tokens.filter(t => t.kind === 'monster').length;
+
     /** Pan the board to a member's token (from the cast list, or your own badge). */
     function findMember(memberId: string) {
         const tokenId = tokenByOwner.get(memberId);
@@ -77,7 +83,7 @@ function SessionPage() {
 
     // Websocket useEffect: join the session and keep the board in sync with other players
     useEffect(() => {
-        if (!socket || !sessionId) return;
+        if (!socket || !sessionCode) return;
         let active = true;
         let joined = false;
 
@@ -98,11 +104,17 @@ function SessionPage() {
             setNumPlayers(num_players);
             setPlayers(players);
         };
+        // Its owner deleted it (e.g. from "My sessions"): nothing left here, so back to the start.
+        const onSessionDeleted: ServerToClientEvents['session_deleted'] = () => {
+            forgetSession(sessionCode);
+            showSnackbar('This session was deleted by the DM who created it.', 'info');
+            navigate('/', { replace: true });
+        };
 
         // Join and load the current board. Also runs after a reconnect (e.g. the backend restarted).
         const join = async () => {
             try {
-                const state = await request(socket, 'join_session', { session_id: sessionId });
+                const state = await request(socket, 'join_session', { code: sessionCode });
                 if (!active) return;
                 joined = true;
                 setSessionTitle(state.session.title);
@@ -112,12 +124,12 @@ function SessionPage() {
                 setPlayers(state.players);
                 setYou(state.you);
                 setJoinState({ status: 'joined' });
-                rememberSession(state.session.id, state.session.title);
+                rememberSession(state.session.code, state.session.title);
             } catch (error) {
                 if (!active) return;
                 const message = errorMessage(error);
                 if (isServerError(error, 'session_not_found')) {
-                    forgetSession(sessionId);
+                    forgetSession(sessionCode);
                     setJoinState({ status: 'not-found' });
                 } else if (joined) {
                     // A rejoin after a reconnect failed: keep showing the board; the next reconnect retries.
@@ -133,6 +145,7 @@ function SessionPage() {
         socket.on('token_removed', onTokenRemoved);
         socket.on('hp_changed', onHpChanged);
         socket.on('players_changed', onPlayersChanged);
+        socket.on('session_deleted', onSessionDeleted);
         socket.on('connect', join);
         if (socket.connected) join(); // otherwise the 'connect' handler joins
 
@@ -143,12 +156,13 @@ function SessionPage() {
             socket.off('token_removed', onTokenRemoved);
             socket.off('hp_changed', onHpChanged);
             socket.off('players_changed', onPlayersChanged);
+            socket.off('session_deleted', onSessionDeleted);
             socket.off('connect', join);
             // However we leave the page (the Leave menu item, the logo, the back button), stop
             // counting as a player here. The server also drops us when the socket disconnects.
             request(socket, 'leave_session', {}).catch(() => {});
         };
-    }, [socket, sessionId, joinAttempt, showSnackbar]);
+    }, [socket, sessionCode, joinAttempt, showSnackbar, navigate]);
 
     // The server creates the token and broadcasts token_added to everyone, including us.
     async function addToken(monsterIndex: string, x: number, y: number) {
@@ -212,7 +226,7 @@ function SessionPage() {
     if (joinState.status === 'not-found' || joinState.status === 'failed') {
         return (
             <SessionUnavailable
-                sessionId={sessionId}
+                sessionCode={sessionCode}
                 reason={joinState.status}
                 message={joinState.status === 'failed' ? joinState.message : undefined}
                 onRetry={() => {
@@ -226,7 +240,7 @@ function SessionPage() {
     return (
         <div className='app-root'>
             <SessionHeader
-                sessionId={sessionId}
+                sessionCode={sessionCode}
                 title={sessionTitle}
                 numPlayers={numPlayers}
                 you={you}
@@ -235,6 +249,8 @@ function SessionPage() {
                 onFind={findMember}
                 // Leaving the page sends leave_session (see the effect's cleanup above).
                 onLeave={() => navigate('/')}
+                onSaveEncounter={isDm(you) ? () => setEncounterDialog('save') : undefined}
+                onLoadEncounter={isDm(you) ? () => setEncounterDialog('load') : undefined}
             />
             <div className="session-body">
                 {/* Monsters are the DM's to place, so only the DM gets the panel. */}
@@ -260,7 +276,7 @@ function SessionPage() {
                         </div>
                     )}
                     {/* Player tokens waiting in the starting area don't count: the board itself is empty. */}
-                    {board && !tokens.some(t => t.zone === 'board') && <EmptyBoardHint sessionId={sessionId} forDm={isDm(you)} />}
+                    {board && !tokens.some(t => t.zone === 'board') && <EmptyBoardHint sessionCode={sessionCode} forDm={isDm(you)} />}
                 </main>
             </div>
             {selected && selectedToken && (
@@ -274,6 +290,16 @@ function SessionPage() {
                     onSetHp={(current, max) => setHp(selectedToken.id, current, max)}
                     onClose={closePopup}
                 />
+            )}
+            {encounterDialog === 'save' && (
+                <SaveEncounterDialog
+                    defaultName={sessionTitle}
+                    monstersOnBoard={monstersOnBoard}
+                    onClose={() => setEncounterDialog(null)}
+                />
+            )}
+            {encounterDialog === 'load' && (
+                <LoadEncounterDialog monstersOnBoard={monstersOnBoard} onClose={() => setEncounterDialog(null)} />
             )}
             <RoleDialog
                 open={joinState.status === 'joined' && !you}

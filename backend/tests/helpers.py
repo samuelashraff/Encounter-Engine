@@ -4,6 +4,7 @@ import uuid
 
 import httpx
 import socketio
+from sqlalchemy import text
 
 # Monsters as the D&D 5e GraphQL API returns them.
 RAW_MONSTERS = [
@@ -21,6 +22,30 @@ GOBLIN = {"index": "goblin", "name": "Goblin", "image": "/api/images/monsters/go
 PLAYER_HP = {"max_hp": 20, "current_hp": 20}
 
 
+# Every row's id is a UUID (see db.py), sent to clients as a lowercase string.
+UUID_PATTERN = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+# An id that no row has.
+MISSING_ID = "00000000-0000-0000-0000-000000000000"
+
+
+async def session_id_for(store, code: str) -> str:
+    """The id of the session players join with `code` (the tests' players know only codes)."""
+    return (await store.find_session(code))["id"]
+
+
+async def make_idle(engine, code: str, seconds: int) -> None:
+    """Pretend nothing has happened in the session for `seconds` (for expiry tests)."""
+    async with engine.begin() as conn:
+        await conn.execute(text("UPDATE sessions SET updated_at = now() - make_interval(secs => :s) WHERE code = :code"),
+                           {"s": seconds, "code": code})
+
+
+async def make_ownerless(engine, code: str) -> None:
+    """Make a session like one from before accounts: no owner, so it can expire."""
+    async with engine.begin() as conn:
+        await conn.execute(text("UPDATE sessions SET owner_user_id = NULL WHERE code = :code"), {"code": code})
+
+
 def error(code: str) -> dict:
     """The reply to a request that failed with the given error code (see exceptions.py)."""
     return {"ok": False, "error": {"code": code}}
@@ -33,14 +58,29 @@ def client_factory(handler):
     return factory
 
 
+# What test accounts sign up with (it meets the password rule).
+PASSWORD = "dragons4ever"
+
+
+async def sign_up(server_url: str, display_name: str = "Mira") -> tuple[dict, str]:
+    """A new account with a unique email: returns its user and login token (the cookie)."""
+    async with httpx.AsyncClient(base_url=server_url) as client:
+        response = await client.post("/auth/signup", json={
+            "email": f"{uuid.uuid4().hex[:12]}@example.com", "password": PASSWORD, "display_name": display_name})
+    assert response.status_code == 201, response.text
+    return response.json()["user"], response.cookies["ee_login"]
+
+
 class Player:
     """A Socket.IO client (one browser tab) that records every broadcast it receives.
 
-    Tabs created with the same player_id behave like the same browser: same player.
+    Tabs created with the same player_id behave like the same browser: same player. A player
+    with a login token is logged in (creating sessions and being the DM need that).
     """
 
-    def __init__(self, player_id: str | None = None):
+    def __init__(self, player_id: str | None = None, login_token: str | None = None):
         self.player_id = player_id or str(uuid.uuid4())
+        self.login_token = login_token
         self.sio = socketio.AsyncClient(reconnection=False)
         self.events: list[tuple[str, object]] = []
 
@@ -49,7 +89,10 @@ class Player:
             self.events.append((event, data))
 
     async def connect(self, url: str):
-        await self.sio.connect(url, transports=["websocket"], auth={"player_id": self.player_id})
+        # Browsers send the login cookie with the socket's connection request.
+        headers = {"Cookie": f"ee_login={self.login_token}"} if self.login_token else {}
+        await self.sio.connect(url, transports=["websocket"], auth={"player_id": self.player_id},
+                               headers=headers)
 
     async def call(self, event: str, data: dict | None = None) -> dict:
         """Emit an event and return the server's acknowledgement."""
@@ -69,19 +112,20 @@ class Player:
         return self.received(event)[count - 1]
 
     async def create(self, title: str = "Goblin ambush") -> str:
+        """Create a session; returns its code (what players join with)."""
         ack = await self.call("create_session", {"title": title})
         assert ack["ok"], ack
-        return ack["session"]["id"]
+        return ack["session"]["code"]
 
     async def create_as_dm(self, title: str = "Goblin ambush") -> str:
         """Create a session and take its DM role, which placing monsters needs."""
-        session_id = await self.create(title)
+        code = await self.create(title)
         ack = await self.call("choose_role", {"role": "dm"})
         assert ack["ok"], ack
-        return session_id
+        return code
 
-    async def join(self, session_id: str) -> dict:
-        ack = await self.call("join_session", {"session_id": session_id})
+    async def join(self, code: str) -> dict:
+        ack = await self.call("join_session", {"code": code})
         assert ack["ok"], ack
         return ack
 

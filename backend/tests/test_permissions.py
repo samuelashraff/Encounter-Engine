@@ -10,12 +10,12 @@ OWN_TOKEN_ONLY = error("own_token_only")
 DM_REMOVES = error("only_dm_removes_tokens")
 
 
-async def as_player(new_player, session_id: str, name: str):
+async def as_player(new_player, code: str, name: str):
     """A player in the session, and their token (which waits in the starting area)."""
     player = await new_player()
-    await player.join(session_id)
+    await player.join(code)
     you = (await player.call("choose_role", {"role": "player", "name": name, **PLAYER_HP}))["you"]
-    state = await player.join(session_id)
+    state = await player.join(code)
     token = next(t for t in state["tokens"] if t["kind"] == "player" and t["owner"] == you["id"])
     return player, token
 
@@ -25,9 +25,9 @@ def move(token: dict, x: float, y: float, zone: str = "board") -> dict:
 
 
 async def test_players_move_their_own_token_anywhere(new_player):
-    dm = await new_player()
-    session_id = await dm.create_as_dm()
-    thorin, token = await as_player(new_player, session_id, "Thorin")
+    dm = await new_player(account=True)
+    code = await dm.create_as_dm()
+    thorin, token = await as_player(new_player, code, "Thorin")
 
     assert (await thorin.call("move_token", move(token, 3.5, 4.5)))["ok"]           # onto the board
     assert (await thorin.call("move_token", move(token, 5.5, 4.5)))["ok"]           # around it
@@ -35,11 +35,11 @@ async def test_players_move_their_own_token_anywhere(new_player):
 
 
 async def test_players_cannot_touch_other_tokens_or_monsters(new_player):
-    dm = await new_player()
-    session_id = await dm.create_as_dm()
+    dm = await new_player(account=True)
+    code = await dm.create_as_dm()
     goblin = await dm.add_goblin(8.5, 8.5)
-    thorin, thorins = await as_player(new_player, session_id, "Thorin")
-    _, elaras = await as_player(new_player, session_id, "Elara")
+    thorin, thorins = await as_player(new_player, code, "Thorin")
+    _, elaras = await as_player(new_player, code, "Elara")
 
     assert await thorin.call("move_token", move(elaras, 3.5, 3.5)) == OWN_TOKEN_ONLY
     assert await thorin.call("move_token", move(goblin, 3.5, 3.5)) == DM_MOVES_MONSTERS
@@ -50,10 +50,10 @@ async def test_players_cannot_touch_other_tokens_or_monsters(new_player):
 
 
 async def test_the_dm_can_move_and_remove_any_token(new_player):
-    dm = await new_player()
-    session_id = await dm.create_as_dm()
+    dm = await new_player(account=True)
+    code = await dm.create_as_dm()
     goblin = await dm.add_goblin(8.5, 8.5)
-    _, thorins = await as_player(new_player, session_id, "Thorin")
+    _, thorins = await as_player(new_player, code, "Thorin")
 
     assert (await dm.call("move_token", move(thorins, 1.5, 1.5)))["ok"]   # e.g. into the fight
     assert (await dm.call("move_token", move(goblin, 9.5, 8.5)))["ok"]
@@ -62,11 +62,11 @@ async def test_the_dm_can_move_and_remove_any_token(new_player):
 
 
 async def test_without_a_role_you_can_only_watch(new_player):
-    dm = await new_player()
-    session_id = await dm.create_as_dm()
+    dm = await new_player(account=True)
+    code = await dm.create_as_dm()
     goblin = await dm.add_goblin(8.5, 8.5)
     watcher = await new_player()
-    await watcher.join(session_id)  # hasn't chosen DM or player yet
+    await watcher.join(code)  # hasn't chosen DM or player yet
 
     assert await watcher.call("add_token", {"monster_index": "goblin", "x": 1.5, "y": 1.5}) == NO_ROLE
     assert await watcher.call("move_token", move(goblin, 1.5, 1.5)) == NO_ROLE
@@ -74,10 +74,10 @@ async def test_without_a_role_you_can_only_watch(new_player):
 
 
 async def test_nobody_can_place_monsters_before_there_is_a_dm(new_player):
-    creator = await new_player()
-    session_id = await creator.create()
-    await creator.join(session_id)
-    player, _ = await as_player(new_player, session_id, "Thorin")
+    creator = await new_player(account=True)
+    code = await creator.create()
+    await creator.join(code)
+    player, _ = await as_player(new_player, code, "Thorin")
 
     goblin = {"monster_index": "goblin", "x": 1.5, "y": 1.5}
     assert await creator.call("add_token", goblin) == NO_ROLE

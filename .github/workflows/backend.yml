@@ -1,4 +1,4 @@
-# Run the backend tests (they use fake Redis and a fake monster API, so no services are needed).
+# Run the backend tests against a throwaway PostgreSQL (a service container) and a fake monster API.
 # Kept lean for the free GitHub plan (public repos run free on standard runners): it only runs
 # when backend files change, and a newer run cancels an older one.
 name: Backend
@@ -21,6 +21,19 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: encounter
+          POSTGRES_PASSWORD: encounter
+          POSTGRES_DB: encounter_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U encounter -d encounter_test"
+          --health-interval 2s --health-timeout 5s --health-retries 15
+    env:
+      TEST_DATABASE_URL: postgresql+asyncpg://encounter:encounter@localhost:5432/encounter_test
     defaults:
       run:
         working-directory: backend

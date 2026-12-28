@@ -5,8 +5,8 @@ import pytest
 
 from board import overlaps
 from monsters import footprint_squares
-from store import SessionStore
-from tests.helpers import error
+from store import Board
+from tests.helpers import error, session_id_for
 
 TAKEN = error("space_taken")
 
@@ -31,7 +31,7 @@ def test_tokens_from_before_sizes_take_one_square():
 
 
 async def test_cannot_place_on_an_occupied_square(new_player):
-    dm = await new_player()
+    dm = await new_player(account=True)
     await dm.create_as_dm()
     await dm.add_goblin(2.5, 2.5)
 
@@ -41,7 +41,7 @@ async def test_cannot_place_on_an_occupied_square(new_player):
 
 
 async def test_large_creatures_block_all_their_squares(new_player):
-    dm = await new_player()
+    dm = await new_player(account=True)
     await dm.create_as_dm()
     # The Aboleth is Large: centred on a grid intersection, it covers the 2x2 squares around it.
     ack = await dm.call("add_token", {"monster_index": "aboleth", "x": 4, "y": 4})
@@ -53,14 +53,14 @@ async def test_large_creatures_block_all_their_squares(new_player):
     await dm.add_goblin(2.5, 2.5)  # diagonally, corners touching
 
 
-async def test_cannot_move_onto_another_token(new_player, redis):
-    dm = await new_player()
-    session_id = await dm.create_as_dm()
+async def test_cannot_move_onto_another_token(new_player, store):
+    dm = await new_player(account=True)
+    code = await dm.create_as_dm()
     first = await dm.add_goblin(1.5, 1.5)
     second = await dm.add_goblin(5.5, 5.5)
 
     assert await dm.call("move_token", {"token_id": second["id"], "x": 1.5, "y": 1.5}) == TAKEN
-    saved = {t["id"]: (t["x"], t["y"]) for t in await SessionStore(redis).list_tokens(session_id)}
+    saved = {t["id"]: (t["x"], t["y"]) for t in await store.list_tokens(await session_id_for(store, code))}
     assert saved[second["id"]] == (5.5, 5.5)
     assert dm.received("token_moved") == []
 
@@ -69,25 +69,24 @@ async def test_cannot_move_onto_another_token(new_player, redis):
 
 
 async def test_simultaneous_drops_on_the_same_square_only_place_one(new_player, monkeypatch):
-    # Fake Redis answers instantly, so requests never interleave by themselves. Slow down the
-    # "is it free?" read so every drop checks before any of them writes, as can happen with
-    # real Redis: only the per-session lock then stops them all from succeeding.
-    original_list_tokens = SessionStore.list_tokens
+    # Slow down the "is it free?" read, so every drop checks before any of them writes: only
+    # the session's lock (store.board) then stops them all from succeeding.
+    original_list_tokens = Board.list_tokens
 
-    async def slow_list_tokens(self, session_id):
-        tokens = await original_list_tokens(self, session_id)
+    async def slow_list_tokens(self):
+        tokens = await original_list_tokens(self)
         await asyncio.sleep(0.05)
         return tokens
 
-    monkeypatch.setattr(SessionStore, "list_tokens", slow_list_tokens)
+    monkeypatch.setattr(Board, "list_tokens", slow_list_tokens)
 
-    dm = await new_player()
-    session_id = await dm.create_as_dm()
+    dm = await new_player(account=True)
+    code = await dm.create_as_dm()
     # Only the DM places monsters, so the simultaneous drops come from four of the DM's tabs.
     tabs = [dm]
     for _ in range(3):
         tab = await new_player(dm.player_id)
-        await tab.join(session_id)
+        await tab.join(code)
         tabs.append(tab)
 
     acks = await asyncio.gather(*[

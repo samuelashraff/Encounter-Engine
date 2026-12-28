@@ -8,7 +8,7 @@ import pytest
 
 import exceptions
 from exceptions import AppException, InvalidRequestException, SpaceTakenException
-from store import SessionStore
+from store import Board
 from tests.helpers import error
 
 
@@ -31,13 +31,13 @@ def test_replies_carry_the_code_and_any_detail():
 
 
 async def test_unexpected_failures_are_reported_as_internal_errors(new_player, monkeypatch):
-    dm = await new_player()
+    dm = await new_player(account=True)
     await dm.create_as_dm()
 
     async def broken(*args, **kwargs):
-        raise RuntimeError("redis fell over")
+        raise RuntimeError("the database fell over")
 
-    monkeypatch.setattr(SessionStore, "list_tokens", broken)
+    monkeypatch.setattr(Board, "list_tokens", broken)
     # The client learns something went wrong, but not the internals (those go to the log).
     assert await dm.call("add_token", {"monster_index": "goblin", "x": 1.5, "y": 1.5}) == error("internal_error")
 

@@ -31,6 +31,15 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
     token_not_found: 'That token no longer exists.',
     unknown_monster: "That monster isn't in the catalog.",
     catalog_loading: 'Monsters are still loading. Try again in a moment.',
+    login_required: 'Log in to do that. Only the DM needs an account.',
+    email_taken: 'That email already has an account. Try logging in.',
+    invalid_credentials: "That email and password don't match.",
+    weak_password: 'Use at least 8 characters, including a number.',
+    too_many_attempts: 'Too many failed attempts. Wait a few minutes and try again.',
+    not_session_owner: 'Only the DM who created this session can delete it.',
+    only_dm_encounters: 'Only the DM can save or load encounters.',
+    encounter_not_found: 'That encounter no longer exists.',
+    nothing_to_save: "There are no monsters on the board to save yet.",
     internal_error: 'Something went wrong on the server.',
 };
 

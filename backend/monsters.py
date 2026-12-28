@@ -1,10 +1,9 @@
-"""Monster catalog: fetched once from the D&D 5e API, cached in Redis, served from memory."""
+"""Monster catalog: fetched once from the D&D 5e API, cached in the database, served from memory."""
 import asyncio
-import json
 import logging
+from typing import Protocol
 
 import httpx
-from redis.exceptions import RedisError
 
 # Reuse uvicorn's logger so messages show up in the server output.
 logger = logging.getLogger("uvicorn.error")
@@ -50,9 +49,17 @@ def _normalise(raw: dict) -> dict:
     }
 
 
+class Cache(Protocol):
+    """Where the catalog is cached between restarts (store.CatalogCache in the app)."""
+
+    async def get(self, key: str, max_age_seconds: int): ...
+
+    async def set(self, key: str, value) -> None: ...
+
+
 class MonsterCatalog:
-    def __init__(self, redis=None, http_client_factory=httpx.AsyncClient):
-        self._redis = redis
+    def __init__(self, cache: Cache | None = None, http_client_factory=httpx.AsyncClient):
+        self._cache = cache
         self._client_factory = http_client_factory
         self._monsters: list[dict] | None = None
         self._by_index: dict[str, dict] = {}
@@ -69,7 +76,7 @@ class MonsterCatalog:
         return self._by_index.get(index)
 
     async def load(self) -> bool:
-        """Load from the Redis cache, or fetch from the API and cache it. Returns True on success."""
+        """Load from the cache, or fetch from the API and cache it. Returns True on success."""
         monsters = await self._read_cache()
         if monsters is None:
             try:
@@ -102,21 +109,21 @@ class MonsterCatalog:
             raise ValueError("API returned no monsters")
         return [_normalise(m) for m in raw]
 
-    # The cache is best-effort: if Redis is unavailable we still serve from memory.
+    # The cache is best-effort: if it fails (say the database is down), the catalog comes from
+    # the API and is served from memory, so nothing here may stop the catalog from loading.
     async def _read_cache(self) -> list[dict] | None:
-        if self._redis is None:
+        if self._cache is None:
             return None
         try:
-            cached = await self._redis.get(CACHE_KEY)
-            return json.loads(cached) if cached else None
-        except (RedisError, ValueError) as exc:
+            return await self._cache.get(CACHE_KEY, CACHE_TTL_SECONDS)
+        except Exception as exc:  # noqa: BLE001 - deliberately broad, see above
             logger.warning("Monster cache read failed: %s", exc)
             return None
 
     async def _write_cache(self, monsters: list[dict]) -> None:
-        if self._redis is None:
+        if self._cache is None:
             return
         try:
-            await self._redis.set(CACHE_KEY, json.dumps(monsters), ex=CACHE_TTL_SECONDS)
-        except RedisError as exc:
+            await self._cache.set(CACHE_KEY, monsters)
+        except Exception as exc:  # noqa: BLE001 - deliberately broad, see above
             logger.warning("Monster cache write failed: %s", exc)

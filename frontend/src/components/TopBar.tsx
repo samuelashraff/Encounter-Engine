@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import AccountButton from './AccountButton';
 import '../styles/TopBar.css';
 
 /** The app's mark: a twenty-sided die. */
@@ -21,7 +22,7 @@ interface TopBarProps {
     actions?: ReactNode;
 }
 
-/** The bar across the top of every page. The logo links home. */
+/** The bar across the top of every page. The logo links home; the account button is last. */
 export default function TopBar({ children, actions }: TopBarProps) {
     return (
         <header className="topbar">
@@ -30,6 +31,7 @@ export default function TopBar({ children, actions }: TopBarProps) {
             </Link>
             <div className="topbar-title">{children}</div>
             {actions && <div className="topbar-actions">{actions}</div>}
+            <AccountButton />
         </header>
     );
 }
