@@ -6,6 +6,7 @@ from sqlalchemy import text
 
 from auth import LoginThrottle, check_password_rules
 from exceptions import TooManyAttemptsException, WeakPasswordException
+from models.accounts import FoundLogin
 from store import AccountStore
 from tests.helpers import PASSWORD, PLAYER_HP, error
 
@@ -126,9 +127,9 @@ def test_the_failed_login_limit_wears_off():
 async def test_logins_last_30_days_renewed_at_most_daily_while_used(engine):
     accounts = AccountStore(engine)
     user = await accounts.create_user("mira@example.com", "Mira", None)
-    token = await accounts.create_login(user["id"])
+    token = await accounts.create_login(user.id)
 
-    assert await accounts.user_for_login(token) == (user, False)  # fresh: nothing to renew
+    assert await accounts.user_for_login(token) == FoundLogin(user=user, renewed=False)  # fresh: nothing to renew
 
     async def expires_in(days: float):
         async with engine.begin() as conn:
@@ -136,8 +137,8 @@ async def test_logins_last_30_days_renewed_at_most_daily_while_used(engine):
                                {"s": days * 24 * 60 * 60})
 
     await expires_in(10)                                           # used again weeks later...
-    assert await accounts.user_for_login(token) == (user, True)    # ...renewed to the full 30 days
-    assert await accounts.user_for_login(token) == (user, False)   # only once a day
+    assert await accounts.user_for_login(token) == FoundLogin(user=user, renewed=True)   # ...renewed to 30 days
+    assert await accounts.user_for_login(token) == FoundLogin(user=user, renewed=False)  # only once a day
 
     await expires_in(-0.001)
     assert await accounts.user_for_login(token) is None            # expired

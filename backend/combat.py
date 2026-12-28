@@ -17,15 +17,17 @@ turn (death saves). Going past the last entry starts a new round.
 Monsters of the same kind are numbered ("Goblin 1", "Goblin 2") so the order and the board can
 tell them apart.
 """
+from models.combat import BoardSnapshot, CombatState, Ranked
+from models.tokens import MonsterToken, Token
 
 
-def can_act(token: dict) -> bool:
+
+def can_act(token: Token) -> bool:
     """Whether a token in the order gets its turn: anyone but a monster that's down."""
-    hp = token.get("hp")
-    return not (token["kind"] == "monster" and hp is not None and hp["current"] <= 0)
+    return not (isinstance(token, MonsterToken) and token.hp is not None and token.hp.current <= 0)
 
 
-def step(order: list[dict], current: str | None, round_: int,
+def step(order: list[Token], current: str | None, round_: int,
          forwards: bool = True) -> tuple[str, int] | None:
     """The turn after (or, going back, before) `current`: (whose turn, which round).
 
@@ -34,10 +36,10 @@ def step(order: list[dict], current: str | None, round_: int,
     but never before round 1: there it stays put). With no current turn (when combat begins),
     the first token that can act starts round 1. None if nobody can act.
     """
-    acting = [t["id"] for t in order if can_act(t)]
+    acting = [t.id for t in order if can_act(t)]
     if not acting:
         return None
-    ids = [t["id"] for t in order]
+    ids = [t.id for t in order]
     if current not in ids:
         return acting[0], max(round_, 1)
     here = ids.index(current)
@@ -50,45 +52,38 @@ def step(order: list[dict], current: str | None, round_: int,
         new_round = round_ + (0 if not wrapped else 1 if forwards else -1)
         if new_round < 1:
             return current, round_  # already at the very first turn
-        return token["id"], new_round
+        return token.id, new_round
     return None
 
 
-def free_number(tokens: list[dict], monster_index: str) -> int:
+def free_number(tokens: list[Token], monster_index: str) -> int:
     """The number for a new monster of this kind: the lowest one no monster of its kind has."""
-    taken = {t.get("number") for t in tokens
-             if t["kind"] == "monster" and t["monster"].get("index") == monster_index}
+    taken = {t.number for t in tokens if isinstance(t, MonsterToken) and t.monster.index == monster_index}
     number = 1
     while number in taken:
         number += 1
     return number
 
 
-def in_order(ranked: list[tuple[str, int]], tokens: list[dict]) -> list[dict]:
-    """The tokens that have an initiative, in turn order (what step() takes). `ranked` is
-    (token id, initiative) in turn order, as the store keeps it."""
-    by_id = {t["id"]: t for t in tokens}
-    return [by_id[token_id] for token_id, _ in ranked if token_id in by_id]
+def in_order(ranked: list[Ranked], tokens: list[Token]) -> list[Token]:
+    """The tokens that have an initiative, in turn order (what step() takes). `ranked` is in
+    turn order, as the store keeps it."""
+    by_id = {t.id: t for t in tokens}
+    return [by_id[r.token_id] for r in ranked if r.token_id in by_id]
 
 
-def describe(combat: dict | None, ranked: list[tuple[str, int]], tokens: list[dict]) -> dict | None:
-    """The combat as the DM sees it (handlers.py hides monsters' numbers from players), or None:
-        phase       "rolling" or "running"
-        round       0 while rolling, then 1, 2, ...
-        turn        whose turn it is: a token id (None while rolling)
-        order       the ids of the tokens that have an initiative, in turn order
-        unrolled    the ids of the tokens that don't have one yet
-        initiative  {token id: initiative}
-    """
-    if combat is None:
+def describe(snapshot: BoardSnapshot) -> CombatState | None:
+    """The combat as the DM sees it (handlers.py hides monsters' numbers from players), or None
+    if there's no combat."""
+    if snapshot.combat is None:
         return None
-    ordered = [token_id for token_id, _ in ranked]
+    ordered = [r.token_id for r in snapshot.ranked]
     has_initiative = set(ordered)
-    return {
-        "phase": combat["phase"],
-        "round": combat["round"],
-        "turn": combat["turn"],
-        "order": ordered,
-        "unrolled": [t["id"] for t in tokens if t["id"] not in has_initiative],
-        "initiative": dict(ranked),
-    }
+    return CombatState(
+        phase=snapshot.combat.phase,
+        round=snapshot.combat.round,
+        turn=snapshot.combat.turn,
+        order=ordered,
+        unrolled=[t.id for t in snapshot.tokens if t.id not in has_initiative],
+        initiative={r.token_id: r.initiative for r in snapshot.ranked},
+    )

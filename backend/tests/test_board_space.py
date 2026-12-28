@@ -4,6 +4,7 @@ import asyncio
 import pytest
 
 from board import overlaps
+from models.monsters import Monster
 from monsters import footprint_squares
 from store import Board
 from tests.helpers import error, session_id_for
@@ -26,8 +27,8 @@ def test_overlaps(a, b, expected):
 
 
 def test_tokens_from_before_sizes_take_one_square():
-    assert footprint_squares({"name": "Goblin"}) == 1
-    assert footprint_squares({"name": "Aboleth", "size": "large"}) == 2
+    assert footprint_squares(Monster.model_validate({"index": "goblin", "name": "Goblin"})) == 1  # no size stored
+    assert footprint_squares(Monster(index="aboleth", name="Aboleth", size="large")) == 2
 
 
 async def test_cannot_place_on_an_occupied_square(new_player):
@@ -60,7 +61,7 @@ async def test_cannot_move_onto_another_token(new_player, store):
     second = await dm.add_goblin(5.5, 5.5)
 
     assert await dm.call("move_token", {"token_id": second["id"], "x": 1.5, "y": 1.5}) == TAKEN
-    saved = {t["id"]: (t["x"], t["y"]) for t in await store.list_tokens(await session_id_for(store, code))}
+    saved = {t.id: (t.x, t.y) for t in await store.list_tokens(await session_id_for(store, code))}
     assert saved[second["id"]] == (5.5, 5.5)
     assert dm.received("token_moved") == []
 

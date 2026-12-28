@@ -17,7 +17,7 @@ import config
 from auth import (LOGIN_COOKIE, LOGIN_DAYS, LoginThrottle, check_password_rules, hash_password, needs_rehash,
                   verify_password)
 from exceptions import InvalidCredentialsException
-from models import LogIn, SignUp
+from models.accounts import LogIn, SignUp
 from store import AccountStore
 
 
@@ -39,7 +39,7 @@ def auth_router(accounts: AccountStore, throttle: LoginThrottle) -> APIRouter:
         # Hashing is deliberately slow: do it off the event loop so other requests carry on.
         password_hash = await asyncio.to_thread(hash_password, body.password)
         user = await accounts.create_user(body.email, body.display_name, password_hash)
-        set_login_cookie(response, await accounts.create_login(user["id"]))
+        set_login_cookie(response, await accounts.create_login(user.id))
         return {"user": user}
 
     @router.post("/login")
@@ -47,15 +47,15 @@ def auth_router(accounts: AccountStore, throttle: LoginThrottle) -> APIRouter:
         key = body.email.lower()
         throttle.check(key)
         account = await accounts.find_by_email(body.email)
-        password_hash = account["password_hash"] if account else None
+        password_hash = account.password_hash if account else None
         if not await asyncio.to_thread(verify_password, password_hash, body.password):
             throttle.failed(key)
             raise InvalidCredentialsException()
         throttle.succeeded(key)
         if needs_rehash(password_hash):
-            await accounts.set_password_hash(account["id"], await asyncio.to_thread(hash_password, body.password))
-        set_login_cookie(response, await accounts.create_login(account["id"]))
-        return {"user": {key: account[key] for key in ("id", "email", "display_name")}}
+            await accounts.set_password_hash(account.user.id, await asyncio.to_thread(hash_password, body.password))
+        set_login_cookie(response, await accounts.create_login(account.user.id))
+        return {"user": account.user}
 
     @router.post("/logout")
     async def log_out(request: Request, response: Response):
@@ -72,9 +72,8 @@ def auth_router(accounts: AccountStore, throttle: LoginThrottle) -> APIRouter:
             if token:  # expired or unknown: drop it
                 clear_login_cookie(response)
             return {"user": None}
-        user, renewed = found
-        if renewed:  # the login was extended: give the cookie the same new lifetime
+        if found.renewed:  # the login was extended: give the cookie the same new lifetime
             set_login_cookie(response, token)
-        return {"user": user}
+        return {"user": found.user}
 
     return router

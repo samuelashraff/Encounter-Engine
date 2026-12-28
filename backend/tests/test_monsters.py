@@ -36,10 +36,10 @@ async def test_fetches_normalises_sorts_and_caches():
     assert await catalog.load()
 
     assert len(calls) == 1
-    assert [m["name"] for m in catalog.monsters] == ["Aboleth", "Goblin"]
-    assert catalog.get("goblin") == GOBLIN
-    assert catalog.get("aboleth")["size"] == "large"
-    assert cache.data[CACHE_KEY] == catalog.monsters
+    assert [m.name for m in catalog.monsters] == ["Aboleth", "Goblin"]
+    assert catalog.get("goblin").model_dump() == GOBLIN
+    assert catalog.get("aboleth").size == "large"
+    assert cache.data[CACHE_KEY] == [m.model_dump(mode="json") for m in catalog.monsters]
     assert cache.asked_max_age == CACHE_TTL_SECONDS  # a week-old catalog is refetched
 
 
@@ -51,7 +51,7 @@ async def test_cached_catalog_skips_the_api():
     catalog = MonsterCatalog(cache, client_factory(api_ok(calls)))
     assert await catalog.load()
     assert calls == []
-    assert catalog.get("aboleth")["hp"] == 135
+    assert catalog.get("aboleth").hp == 135
 
 
 @pytest.mark.parametrize("raw_size", [None, "", "Colossal", 3], ids=["missing", "empty", "unknown", "not-text"])
@@ -60,7 +60,7 @@ async def test_missing_or_unknown_size_counts_as_medium(raw_size):
     catalog = MonsterCatalog(None, client_factory(
         lambda request: httpx.Response(200, json={"data": {"monsters": [raw]}})))
     assert await catalog.load()
-    assert catalog.get("goblin")["size"] == "medium"
+    assert catalog.get("goblin").size == "medium"
 
 
 def _raise_connect_error(request):
@@ -88,7 +88,16 @@ class UnavailableCache:
         raise OSError("database down")
 
 
+async def test_a_cached_catalog_in_an_old_shape_is_fetched_again():
+    cache = MemoryCache()
+    cache.data[CACHE_KEY] = [{"name": "Goblin"}]  # no index: not a catalog entry any more
+    calls = []
+    catalog = MonsterCatalog(cache, client_factory(api_ok(calls)))
+    assert await catalog.load()
+    assert len(calls) == 1 and catalog.get("goblin").name == "Goblin"
+
+
 async def test_still_loads_when_the_cache_is_down():
     catalog = MonsterCatalog(UnavailableCache(), client_factory(api_ok([])))
     assert await catalog.load()
-    assert catalog.get("goblin")["name"] == "Goblin"
+    assert catalog.get("goblin").name == "Goblin"

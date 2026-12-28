@@ -33,7 +33,7 @@ class AppException(Exception):
 
 
 class InvalidRequestException(AppException):
-    """The message didn't match its expected shape (see models.py)."""
+    """The message didn't match its expected shape (see the models/ package)."""
     code = "invalid_request"
     status_code = 400
 

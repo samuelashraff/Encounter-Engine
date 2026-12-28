@@ -29,6 +29,12 @@ from auth import LOGIN_DAYS, new_login_token, token_hash
 from db import auth_sessions, combats, encounters, members, monster_catalog, sessions, tokens, users
 from exceptions import (DmTakenException, EmailTakenException, NotSessionOwnerException,
                         SessionExpiredException, SessionNotFoundException)
+from models.accounts import Account, FoundLogin, User
+from models.combat import BoardSnapshot, Combat, Ranked
+from models.encounters import Encounter, EncounterSummary, SavedEncounter, SavedMonster
+from models.hit_points import HitPoints
+from models.sessions import CastMember, Member, OwnedSession, Session
+from models.tokens import MonsterToken, PlayerToken, Token
 
 DEFAULT_TTL_SECONDS = 24 * 60 * 60
 # New sessions' board, in grid squares (5 ft each in D&D terms): about one room or clearing,
@@ -42,35 +48,20 @@ def new_id() -> str:
     return str(uuid.uuid4())
 
 
-def public_session(session: dict) -> dict:
-    """What clients see of a session: {code, title, cols, rows}. They know a session only by its
-    code; its id (a UUID) stays on the server."""
-    return {"code": session["code"], "title": session["title"], "cols": session["cols"], "rows": session["rows"]}
+def _hp_from(current, maximum) -> HitPoints | None:
+    return HitPoints(current=current, max=maximum) if maximum is not None else None
 
 
-def public_member(member: dict) -> dict:
-    """What clients may see of a member: {id, role, name} (not their start_hp)."""
-    return {"id": member["id"], "role": member["role"], "name": member["name"]}
+def _member_from(row) -> Member:
+    return Member(id=row.id, role=row.role, name=row.name, start_hp=_hp_from(row.start_hp_current, row.start_hp_max))
 
 
-def _member_from(row) -> dict:
-    start_hp = ({"current": row.start_hp_current, "max": row.start_hp_max}
-                if row.start_hp_max is not None else None)
-    return {"id": row.id, "role": row.role, "name": row.name, "start_hp": start_hp}
-
-
-def _token_from(row) -> dict:
-    """A token as the handlers know it: {id, kind, monster+number | owner+name, x, y, zone, hp}.
-    (Its initiative belongs to the combat: see Board.ranked.)"""
-    token = {"id": row.id, "kind": row.kind}
+def _token_from(row) -> Token:
+    """(Its initiative belongs to the combat: see Board.ranked.)"""
+    hp = _hp_from(row.hp_current, row.hp_max)
     if row.kind == "monster":
-        token["monster"] = row.monster
-        token["number"] = row.number
-    else:
-        token["owner"] = row.owner
-        token["name"] = row.name
-    hp = {"current": row.hp_current, "max": row.hp_max} if row.hp_max is not None else None
-    return {**token, "x": row.x, "y": row.y, "zone": row.zone, "hp": hp}
+        return MonsterToken(id=row.id, monster=row.monster, number=row.number, x=row.x, y=row.y, zone=row.zone, hp=hp)
+    return PlayerToken(id=row.id, owner=row.owner, name=row.name, x=row.x, y=row.y, zone=row.zone, hp=hp)
 
 
 class Board:
@@ -81,16 +72,18 @@ class Board:
         self._conn = conn
         self._session_id = session_id
 
-    async def list_tokens(self) -> list[dict]:
+    async def list_tokens(self) -> list[Token]:
         return await self._store._list_tokens(self._conn, self._session_id)
 
-    async def add_token(self, token: dict, x: float, y: float, zone: str = "board",
-                        hp: dict | None = None) -> None:
+    async def add_token(self, token: Token) -> None:
+        if isinstance(token, MonsterToken):
+            kind = {"monster": token.monster.model_dump(mode="json"), "number": token.number}
+        else:
+            kind = {"owner": token.owner, "name": token.name}
         await self._conn.execute(insert(tokens).values(
-            id=token["id"], session_id=self._session_id, kind=token["kind"],
-            monster=token.get("monster"), number=token.get("number"), owner=token.get("owner"),
-            name=token.get("name"), x=x, y=y, zone=zone,
-            hp_current=hp["current"] if hp else None, hp_max=hp["max"] if hp else None,
+            id=token.id, session_id=self._session_id, kind=token.kind, x=token.x, y=token.y, zone=token.zone,
+            hp_current=token.hp.current if token.hp else None, hp_max=token.hp.max if token.hp else None,
+            **kind,
         ))
 
     async def move_token(self, token_id: str, x: float, y: float, zone: str = "board") -> bool:
@@ -115,11 +108,15 @@ class Board:
 
     # --- combat (see combat.py) -------------------------------------------------------------
 
-    async def combat(self) -> dict | None:
+    async def combat(self) -> Combat | None:
         return await self._store._combat(self._conn, self._session_id)
 
-    async def ranked(self) -> list[tuple[str, int]]:
+    async def ranked(self) -> list[Ranked]:
         return await self._store._ranked(self._conn, self._session_id)
+
+    async def snapshot(self) -> BoardSnapshot:
+        """The combat, turn order and tokens as they stand in this transaction."""
+        return await self._store._snapshot(self._conn, self._session_id)
 
     async def start_combat(self) -> None:
         """Start rolling initiative, from scratch."""
@@ -192,12 +189,11 @@ class SessionStore:
     _session_columns = (sessions.c.id, sessions.c.code, sessions.c.title, sessions.c.cols, sessions.c.rows)
 
     @staticmethod
-    def _session_from(row) -> dict:
-        """{id, code, title, cols, rows}. Send clients public_session(...) of it."""
-        return {"id": row.id, "code": row.code, "title": row.title, "cols": row.cols, "rows": row.rows}
+    def _session_from(row) -> Session:
+        return Session(id=row.id, code=row.code, title=row.title, cols=row.cols, rows=row.rows)
 
     async def create_session(self, title: str, cols: int = DEFAULT_BOARD_COLS,
-                             rows: int = DEFAULT_BOARD_ROWS, owner_user_id: str | None = None) -> dict:
+                             rows: int = DEFAULT_BOARD_ROWS, owner_user_id: str | None = None) -> Session:
         async with self._engine.begin() as conn:
             while True:
                 # An (unlikely) clash with another session's code just retries with another.
@@ -209,29 +205,29 @@ class SessionStore:
                 if row is not None:
                     return self._session_from(row)
 
-    async def get_session(self, session_id: str) -> dict | None:
+    async def get_session(self, session_id: str) -> Session | None:
         """The session with this id, or None if it's gone (or expired)."""
         return await self._session_where(sessions.c.id == session_id)
 
-    async def find_session(self, code: str) -> dict | None:
+    async def find_session(self, code: str) -> Session | None:
         """The session players join with this code, or None if there's none (or it expired)."""
         return await self._session_where(sessions.c.code == code)
 
-    async def _session_where(self, condition) -> dict | None:
+    async def _session_where(self, condition) -> Session | None:
         async with self._engine.connect() as conn:
             row = (await conn.execute(select(*self._session_columns).where(condition, self._fresh()))).first()
         return self._session_from(row) if row else None
 
-    async def owned_sessions(self, user_id: str, limit: int = 100) -> list[dict]:
-        """The sessions this account created, most recently active first: {code, title,
-        created_at, updated_at, online}, where online is how many people are in it right now."""
+    async def owned_sessions(self, user_id: str, limit: int = 100) -> list[OwnedSession]:
+        """The sessions this account created, most recently active first, each with how many
+        people are in it right now."""
         async with self._engine.connect() as conn:
             rows = (await conn.execute(
                 select(sessions.c.id, sessions.c.code, sessions.c.title, sessions.c.created_at, sessions.c.updated_at)
                 .where(sessions.c.owner_user_id == user_id)
                 .order_by(sessions.c.updated_at.desc(), sessions.c.code).limit(limit))).all()
-        return [{"code": row.code, "title": row.title, "created_at": row.created_at.isoformat(),
-                 "updated_at": row.updated_at.isoformat(), "online": len(self._presence.get(row.id, {}))}
+        return [OwnedSession(code=row.code, title=row.title, created_at=row.created_at, updated_at=row.updated_at,
+                             online=len(self._presence.get(row.id, {})))
                 for row in rows]
 
     async def delete_session(self, code: str, user_id: str) -> str:
@@ -269,7 +265,7 @@ class SessionStore:
         return query.limit(1)
 
     async def claim_role(self, session_id: str, player_id: str, role: str,
-                         name: str | None = None, start_hp: dict | None = None,
+                         name: str | None = None, start_hp: HitPoints | None = None,
                          user_id: str | None = None) -> bool:
         """Add the player to the session's cast (players with their character's name and
         starting HP). Returns True if they just joined it, False if they already had a role
@@ -288,31 +284,30 @@ class SessionStore:
             await conn.execute(insert(members).values(
                 id=new_id(), session_id=session_id, player_id=player_id, user_id=user_id,
                 role=role, name=name,
-                start_hp_current=start_hp["current"] if start_hp else None,
-                start_hp_max=start_hp["max"] if start_hp else None,
+                start_hp_current=start_hp.current if start_hp else None,
+                start_hp_max=start_hp.max if start_hp else None,
             ))
             await self._touch(conn, session_id)
         return True
 
-    async def get_member(self, session_id: str, player_id: str, user_id: str | None = None) -> dict | None:
-        """The role this browser (or, if logged in, account) has in the session ({id, role,
-        name, start_hp}), or None if they haven't chosen one. Send clients public_member(...)
-        of it, not the whole record."""
+    async def get_member(self, session_id: str, player_id: str, user_id: str | None = None) -> Member | None:
+        """The role this browser (or, if logged in, account) has in the session, or None if
+        they haven't chosen one. Send clients a MemberInfo of it, not the whole record."""
         async with self._engine.connect() as conn:
             row = (await conn.execute(self._member_of(session_id, player_id, user_id))).first()
         return _member_from(row) if row else None
 
-    async def roster(self, session_id: str) -> list[dict]:
+    async def roster(self, session_id: str) -> list[CastMember]:
         """Everyone who has chosen a role, with whether they're connected: the DM first, then
         players by name. Safe to send to clients (no player_ids)."""
         async with self._engine.connect() as conn:
             rows = (await conn.execute(select(members).where(members.c.session_id == session_id))).all()
         present = self._presence.get(session_id, {})
         present_users = self._presence_by_user.get(session_id, {})
-        entries = [{**public_member(_member_from(row)),
-                    "online": row.player_id in present or (row.user_id is not None and row.user_id in present_users)}
+        entries = [CastMember(id=row.id, role=row.role, name=row.name,
+                              online=row.player_id in present or (row.user_id is not None and row.user_id in present_users))
                    for row in rows]
-        return sorted(entries, key=lambda e: (e["role"] != "dm", (e["name"] or "").lower()))
+        return sorted(entries, key=lambda e: (e.role != "dm", (e.name or "").lower()))
 
     # --- presence (in memory) -------------------------------------------------------------
 
@@ -349,45 +344,45 @@ class SessionStore:
     def new_token_id() -> str:
         return new_id()
 
-    async def _list_tokens(self, conn: AsyncConnection, session_id: str) -> list[dict]:
+    async def _list_tokens(self, conn: AsyncConnection, session_id: str) -> list[Token]:
         rows = (await conn.execute(
             select(tokens).where(tokens.c.session_id == session_id).order_by(tokens.c.seq))).all()
         return [_token_from(row) for row in rows]
 
-    async def _combat(self, conn: AsyncConnection, session_id: str) -> dict | None:
-        """The session's combat: {phase, round, turn} (turn: whose, a token id or None), or
-        None if there's no combat."""
+    async def _combat(self, conn: AsyncConnection, session_id: str) -> Combat | None:
+        """The session's combat, or None if there's none."""
         row = (await conn.execute(
             select(combats.c.phase, combats.c.round, combats.c.turn_token_id)
             .where(combats.c.session_id == session_id))).first()
-        return {"phase": row.phase, "round": row.round, "turn": row.turn_token_id} if row else None
+        return Combat(phase=row.phase, round=row.round, turn=row.turn_token_id) if row else None
 
-    async def _ranked(self, conn: AsyncConnection, session_id: str) -> list[tuple[str, int]]:
-        """(token id, initiative) for every token that has an initiative, in turn order (see
-        combat.py)."""
+    async def _ranked(self, conn: AsyncConnection, session_id: str) -> list[Ranked]:
+        """Every token that has an initiative, in turn order (see combat.py)."""
         rows = (await conn.execute(
             select(tokens.c.id, tokens.c.initiative)
             .where(tokens.c.session_id == session_id, tokens.c.initiative.is_not(None))
             .order_by(tokens.c.initiative.desc(), tokens.c.initiative_tiebreak.desc(), tokens.c.seq))).all()
-        return [(row.id, row.initiative) for row in rows]
+        return [Ranked(token_id=row.id, initiative=row.initiative) for row in rows]
 
-    async def combat_view(self, session_id: str) -> tuple[dict | None, list[tuple[str, int]], list[dict]]:
-        """The combat (or None), the ranked initiatives and the tokens, read together."""
+    async def _snapshot(self, conn: AsyncConnection, session_id: str) -> BoardSnapshot:
+        return BoardSnapshot(combat=await self._combat(conn, session_id), ranked=await self._ranked(conn, session_id),
+                             tokens=await self._list_tokens(conn, session_id))
+
+    async def snapshot(self, session_id: str) -> BoardSnapshot:
+        """The combat (if any), turn order and tokens, read together."""
         async with self._engine.connect() as conn:
-            return (await self._combat(conn, session_id), await self._ranked(conn, session_id),
-                    await self._list_tokens(conn, session_id))
+            return await self._snapshot(conn, session_id)
 
-    async def list_tokens(self, session_id: str) -> list[dict]:
+    async def list_tokens(self, session_id: str) -> list[Token]:
         """Every token with its position and HP ({current, max}, or None if it has none). This is
         the full picture: redact monster HP before sending it to players (see handlers.py)."""
         async with self._engine.connect() as conn:
             return await self._list_tokens(conn, session_id)
 
-    async def add_token(self, session_id: str, token: dict, x: float, y: float,
-                        zone: str = "board", hp: dict | None = None) -> None:
+    async def add_token(self, session_id: str, token: Token) -> None:
         """Add a token without checking the board (handlers check it inside board())."""
         async with self.board(session_id) as board:
-            await board.add_token(token, x, y, zone, hp)
+            await board.add_token(token)
 
     async def move_token(self, session_id: str, token_id: str, x: float, y: float,
                          zone: str = "board") -> bool:
@@ -396,10 +391,10 @@ class SessionStore:
 
     # --- hit points -----------------------------------------------------------------------
 
-    async def change_hp(self, session_id: str, token_id: str, delta: int) -> dict | None:
+    async def change_hp(self, session_id: str, token_id: str, delta: int) -> HitPoints | None:
         """Add `delta` to the token's current HP, kept between 0 and its max, in one statement
-        (so simultaneous changes all count). Returns the new {current, max}, or None if the
-        token has no HP (none set yet, or it was removed)."""
+        (so simultaneous changes all count). Returns the new HP, or None if the token has no HP
+        (none set yet, or it was removed)."""
         async with self._engine.begin() as conn:
             row = (await conn.execute(
                 update(tokens)
@@ -407,7 +402,7 @@ class SessionStore:
                 .values(hp_current=func.least(tokens.c.hp_max, func.greatest(0, tokens.c.hp_current + delta)))
                 .returning(tokens.c.hp_current, tokens.c.hp_max))).first()
             await self._touch(conn, session_id)
-        return {"current": row.hp_current, "max": row.hp_max} if row else None
+        return HitPoints(current=row.hp_current, max=row.hp_max) if row else None
 
     async def set_hp(self, session_id: str, token_id: str, current: int, max_hp: int) -> bool:
         """Set the token's HP. Returns False if the token doesn't exist."""
@@ -441,8 +436,8 @@ class CatalogCache:
                 set_={"data": statement.excluded.data, "fetched_at": func.now()}))
 
 
-def _public_user(row) -> dict:
-    return {"id": row.id, "email": row.email, "display_name": row.display_name}
+def _user_from(row) -> User:
+    return User(id=row.id, email=row.email, display_name=row.display_name)
 
 
 class AccountStore:
@@ -452,7 +447,7 @@ class AccountStore:
         self._engine = engine
         self._login_length = timedelta(days=login_days)
 
-    async def create_user(self, email: str, display_name: str, password_hash: str | None) -> dict:
+    async def create_user(self, email: str, display_name: str, password_hash: str | None) -> User:
         """A new account. Raises EmailTakenException if the email already has one."""
         async with self._engine.begin() as conn:
             row = (await conn.execute(
@@ -462,13 +457,13 @@ class AccountStore:
                 .returning(users))).first()
         if row is None:
             raise EmailTakenException()
-        return _public_user(row)
+        return _user_from(row)
 
-    async def find_by_email(self, email: str) -> dict | None:
+    async def find_by_email(self, email: str) -> Account | None:
         """The account for an email, with its password hash (for logging in), or None."""
         async with self._engine.connect() as conn:
             row = (await conn.execute(select(users).where(users.c.email == email.lower()))).first()
-        return {**_public_user(row), "password_hash": row.password_hash} if row else None
+        return Account(user=_user_from(row), password_hash=row.password_hash) if row else None
 
     async def set_password_hash(self, user_id: str, password_hash: str) -> None:
         async with self._engine.begin() as conn:
@@ -483,10 +478,10 @@ class AccountStore:
                 expires_at=func.now() + self._login_length))
         return token
 
-    async def user_for_login(self, token: str) -> tuple[dict, bool] | None:
+    async def user_for_login(self, token: str) -> FoundLogin | None:
         """The account a login token belongs to, or None if it's unknown or has expired. Also
-        says whether the login was just renewed (then the cookie should be renewed too):
-        it's extended to the full length again, at most once a day, while it's used."""
+        says whether the login was just renewed: it's extended to the full length again, at
+        most once a day, while it's used."""
         async with self._engine.begin() as conn:
             row = (await conn.execute(
                 select(users, auth_sessions.c.expires_at)
@@ -500,7 +495,7 @@ class AccountStore:
                        auth_sessions.c.expires_at < func.now() + self._login_length - timedelta(days=1))
                 .values(expires_at=func.now() + self._login_length)
                 .returning(auth_sessions.c.id))).first() is not None
-        return _public_user(row), renewed
+        return FoundLogin(user=_user_from(row), renewed=renewed)
 
     async def delete_login(self, token: str) -> None:
         async with self._engine.begin() as conn:
@@ -524,36 +519,36 @@ class EncounterStore:
                 func.jsonb_array_length(encounters.c.monsters).label("monster_count"))
 
     @staticmethod
-    def _summary_from(row) -> dict:
-        return {"id": row.id, "name": row.name, "monster_count": row.monster_count,
-                "updated_at": row.updated_at.isoformat()}
+    def _summary_from(row) -> EncounterSummary:
+        return EncounterSummary(id=row.id, name=row.name, monster_count=row.monster_count, updated_at=row.updated_at)
 
-    async def save(self, user_id: str, name: str, monsters: list[dict]) -> tuple[dict, bool]:
+    async def save(self, user_id: str, name: str, saved: list[SavedMonster]) -> SavedEncounter:
         """Returns the encounter's summary, and whether it replaced one with the same name."""
         encounter_id = new_id()
+        monsters = [monster.model_dump(mode="json") for monster in saved]
         async with self._engine.begin() as conn:
             row = (await conn.execute(
                 pg_insert(encounters).values(id=encounter_id, user_id=user_id, name=name, monsters=monsters)
                 .on_conflict_do_update(constraint="uq_encounters_user_id_name",
                                        set_={"monsters": monsters, "updated_at": func.now()})
                 .returning(*self._summary))).first()
-        return self._summary_from(row), row.id != encounter_id
+        return SavedEncounter(encounter=self._summary_from(row), replaced=row.id != encounter_id)
 
-    async def list_for(self, user_id: str) -> list[dict]:
-        """This account's encounters, most recently saved first: {id, name, monster_count, updated_at}."""
+    async def list_for(self, user_id: str) -> list[EncounterSummary]:
+        """This account's encounters, most recently saved first."""
         async with self._engine.connect() as conn:
             rows = (await conn.execute(
                 select(*self._summary).where(encounters.c.user_id == user_id)
                 .order_by(encounters.c.updated_at.desc(), encounters.c.name))).all()
         return [self._summary_from(row) for row in rows]
 
-    async def get(self, user_id: str, encounter_id: str) -> dict | None:
+    async def get(self, user_id: str, encounter_id: str) -> Encounter | None:
         """One of this account's encounters with its monsters, or None (not theirs, or gone)."""
         async with self._engine.connect() as conn:
             row = (await conn.execute(
                 select(encounters.c.id, encounters.c.name, encounters.c.monsters)
                 .where(encounters.c.id == encounter_id, encounters.c.user_id == user_id))).first()
-        return {"id": row.id, "name": row.name, "monsters": row.monsters} if row else None
+        return Encounter(id=row.id, name=row.name, monsters=row.monsters) if row else None
 
     async def delete(self, user_id: str, encounter_id: str) -> bool:
         async with self._engine.begin() as conn:

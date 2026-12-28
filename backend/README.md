@@ -93,6 +93,15 @@ it. `load_encounter` replaces a session's monsters with a saved encounter's, at 
 players' tokens stay put, and a monster whose space a player's token holds is skipped (the reply
 says how many). `list_encounters` and `delete_encounter` manage them.
 
+## Models
+
+Structured data is passed around as pydantic models, not dicts, grouped by subject in the
+`models/` package (`tokens.py`, `sessions.py`, `combat.py`, ...; see `models/__init__.py`). Each
+file has what the server keeps, what clients send (validated before anything reaches the
+database) and what clients are sent. Models become JSON only when they're sent: `handlers.as_json`
+for socket messages, and FastAPI for HTTP responses. Dicts remain only as lookup tables (such as
+token id to initiative) and for raw JSON from outside (the D&D API).
+
 ## Socket events
 
 Every client → server event is answered through a Socket.IO acknowledgement,

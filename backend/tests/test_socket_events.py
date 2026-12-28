@@ -137,7 +137,7 @@ async def test_simultaneous_moves_are_all_saved(new_player, store):
             other_tab.call("move_token", {"token_id": second["id"], "x": x, "y": 3.5}),
         )
         assert all(ack["ok"] for ack in acks)
-        saved = {t["id"]: (t["x"], t["y"]) for t in await store.list_tokens(await session_id_for(store, code))}
+        saved = {t.id: (t.x, t.y) for t in await store.list_tokens(await session_id_for(store, code))}
         assert saved == {first["id"]: (x, 0.5), second["id"]: (x, 3.5)}
 
 

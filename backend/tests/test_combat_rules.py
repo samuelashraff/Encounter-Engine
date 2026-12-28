@@ -1,14 +1,19 @@
 """The turn rules on their own (combat.py): who acts next, rounds, and numbering monsters."""
 from combat import describe, free_number, step
+from models.combat import BoardSnapshot, Combat, Ranked
+from models.hit_points import HitPoints
+from models.monsters import Monster
+from models.tokens import MonsterToken, PlayerToken
 
 
 def player(token_id):
-    return {"id": token_id, "kind": "player", "hp": {"current": 0, "max": 10}}  # 0 HP: still acts
+    return PlayerToken(id=token_id, owner="m-" + token_id, name=token_id, x=0.5, y=0.5,
+                       hp=HitPoints(current=0, max=10))  # 0 HP: still acts
 
 
 def monster(token_id, hp=7, index="goblin", number=None):
-    return {"id": token_id, "kind": "monster", "monster": {"index": index}, "number": number,
-            "hp": {"current": hp, "max": 7}}
+    return MonsterToken(id=token_id, monster=Monster(index=index, name=index.title()), number=number,
+                        x=0.5, y=0.5, hp=HitPoints(current=hp, max=7))
 
 
 ORDER = [player("a"), monster("b"), monster("c", hp=0), player("d")]
@@ -40,7 +45,8 @@ def test_one_lone_actor_takes_every_turn_and_nobody_means_no_turn():
 
 
 def test_a_monster_without_hp_still_acts():
-    assert step([{"id": "x", "kind": "monster", "monster": {}, "hp": None}], None, 0) == ("x", 1)
+    no_hp = MonsterToken(id="x", monster=Monster(index="goblin", name="Goblin"), x=0.5, y=0.5)
+    assert step([no_hp], None, 0) == ("x", 1)
 
 
 def test_monsters_get_the_lowest_number_free_for_their_kind():
@@ -51,8 +57,8 @@ def test_monsters_get_the_lowest_number_free_for_their_kind():
 
 
 def test_tokens_without_an_initiative_are_listed_apart():
-    combat = {"phase": "rolling", "round": 0, "turn": None}
-    described = describe(combat, [("d", 15), ("a", 9)], ORDER)
-    assert described["order"] == ["d", "a"] and described["unrolled"] == ["b", "c"]
-    assert described["initiative"] == {"d": 15, "a": 9}
-    assert describe(None, [], ORDER) is None
+    ranked = [Ranked(token_id="d", initiative=15), Ranked(token_id="a", initiative=9)]
+    described = describe(BoardSnapshot(combat=Combat(phase="rolling", round=0), ranked=ranked, tokens=ORDER))
+    assert described.order == ["d", "a"] and described.unrolled == ["b", "c"]
+    assert described.initiative == {"d": 15, "a": 9}
+    assert describe(BoardSnapshot(combat=None, ranked=[], tokens=ORDER)) is None

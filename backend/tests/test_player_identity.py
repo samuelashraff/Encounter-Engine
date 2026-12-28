@@ -5,6 +5,8 @@ import asyncio
 import pytest
 import socketio
 
+from models.monsters import Monster
+from models.tokens import MonsterToken
 from store import SessionStore
 from tests.helpers import error, make_idle, make_ownerless, session_id_for
 
@@ -54,18 +56,18 @@ async def test_an_empty_session_is_kept(new_player, store):
 async def test_sessions_without_an_owner_expire_after_a_while_without_activity(engine):
     store = SessionStore(engine, ttl_seconds=100)
     session = await store.create_session("Ambush")
-    token = {"id": store.new_token_id(), "kind": "monster", "monster": {}}
-    await store.add_token(session["id"], token, 0.5, 0.5)
+    token = MonsterToken(id=store.new_token_id(), monster=Monster(index="goblin", name="Goblin"), x=0.5, y=0.5)
+    await store.add_token(session.id, token)
 
-    await make_idle(engine, session["code"], 95)  # nearly expired...
-    assert await store.move_token(session["id"], token["id"], 1.5, 0.5)  # ...activity resets it
-    await make_idle(engine, session["code"], 50)
-    assert await store.get_session(session["id"]) is not None
+    await make_idle(engine, session.code, 95)  # nearly expired...
+    assert await store.move_token(session.id, token.id, 1.5, 0.5)  # ...activity resets it
+    await make_idle(engine, session.code, 50)
+    assert await store.get_session(session.id) is not None
 
-    await make_idle(engine, session["code"], 101)  # now idle for longer than the limit
-    assert await store.get_session(session["id"]) is None  # gone straight away
+    await make_idle(engine, session.code, 101)  # now idle for longer than the limit
+    assert await store.get_session(session.id) is None  # gone straight away
     assert await store.delete_expired() == 1                 # and its rows are cleaned up
-    assert await store.list_tokens(session["id"]) == []
+    assert await store.list_tokens(session.id) == []
 
 
 async def test_an_expired_session_is_reported_clearly(new_player, engine):
