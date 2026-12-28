@@ -58,7 +58,7 @@ async def engine():
     engine = create_async_engine(TEST_DATABASE_URL, poolclass=NullPool)
     async with engine.begin() as conn:
         await conn.execute(text(
-            "TRUNCATE sessions, members, tokens, monster_catalog, users, auth_sessions CASCADE"))
+            "TRUNCATE sessions, members, tokens, monster_catalog, users, auth_sessions, encounters CASCADE"))
     yield engine
     await engine.dispose()
 

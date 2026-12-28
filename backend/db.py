@@ -6,8 +6,12 @@ here, then add a migration that makes the same change (`alembic revision -m "...
 against an empty database, so a migration that doesn't match these tables fails them.
 """
 from sqlalchemy import (BigInteger, CheckConstraint, Column, DateTime, Float, ForeignKey, Identity,
-                        Index, Integer, MetaData, String, Table, UniqueConstraint, func)
+                        Index, Integer, MetaData, String, Table, UniqueConstraint, Uuid, func)
 from sqlalchemy.dialects.postgresql import JSONB
+
+# Every table's id is a random UUID (uuid4, made in Python), in PostgreSQL's native uuid type.
+# The code handles them as strings ("3f2a9c1e-..."), which is also how they travel to clients.
+UUID = Uuid(as_uuid=False)
 
 # Predictable constraint names, so migrations can refer to them.
 metadata = MetaData(naming_convention={
@@ -25,10 +29,10 @@ def _timestamp(name: str) -> Column:
 
 users = Table(
     "users", metadata,
-    Column("id", String(36), primary_key=True),  # a UUID
+    Column("id", UUID, primary_key=True),
     Column("email", String(254), nullable=False),  # stored lowercased
     Column("display_name", String(50), nullable=False),
-    # Argon2 hash. Empty for accounts that only sign in with Google (from phase 3).
+    # Argon2 hash. Nullable so accounts could one day sign in only another way (e.g. Google).
     Column("password_hash", String(255)),
     _timestamp("created_at"),
     UniqueConstraint("email", name="uq_users_email"),
@@ -38,25 +42,33 @@ users = Table(
 # here, so a leaked table can't be used to log in. expires_at slides forward with use.
 auth_sessions = Table(
     "auth_sessions", metadata,
-    Column("id", String(64), primary_key=True),  # SHA-256 of the token, in hex
-    Column("user_id", String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
+    Column("id", UUID, primary_key=True),
+    # The SHA-256 (hex) of the token in the browser's cookie, never the token itself: someone
+    # who reads the database still can't log in as anyone.
+    Column("token_hash", String(64), nullable=False),
+    Column("user_id", UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
     _timestamp("created_at"),
     Column("expires_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("token_hash", name="uq_auth_sessions_token_hash"),
 )
 Index("ix_auth_sessions_user_id", auth_sessions.c.user_id)
 Index("ix_auth_sessions_expires_at", auth_sessions.c.expires_at)
 
 sessions = Table(
     "sessions", metadata,
-    Column("id", String(8), primary_key=True),
+    Column("id", UUID, primary_key=True),
+    # What players type and share to join (and what's in the URL): 8 random hex characters.
+    Column("code", String(8), nullable=False),
     Column("title", String(60), nullable=False),
     Column("cols", Integer, nullable=False),  # board size, in grid squares
     Column("rows", Integer, nullable=False),
     _timestamp("created_at"),
-    # Every change bumps this; sessions expire after SESSION_TTL_SECONDS without any.
+    # Every change (and every visit) bumps this. Sessions with an owner are kept for good;
+    # those without one (from before accounts) expire after SESSION_TTL_SECONDS without any.
     _timestamp("updated_at"),
     # The account that created it. (Sessions from before accounts have none.)
-    Column("owner_user_id", String(36), ForeignKey("users.id", ondelete="SET NULL")),
+    Column("owner_user_id", UUID, ForeignKey("users.id", ondelete="SET NULL")),
+    UniqueConstraint("code", name="uq_sessions_code"),
 )
 Index("ix_sessions_updated_at", sessions.c.updated_at)
 Index("ix_sessions_owner_user_id", sessions.c.owner_user_id)
@@ -65,12 +77,12 @@ members = Table(
     "members", metadata,
     # Public id, for the players list and token owners. player_id is private: it's the id the
     # player's browser keeps, and knowing it lets you act as that player.
-    Column("id", String(8), primary_key=True),
-    Column("session_id", String(8), ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False),
-    Column("player_id", String(36), nullable=False),
+    Column("id", UUID, primary_key=True),
+    Column("session_id", UUID, ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False),
+    Column("player_id", UUID, nullable=False),
     # The account they were logged in with when they chose their role, if any: a DM's role
     # follows their account to any device they log in on.
-    Column("user_id", String(36), ForeignKey("users.id", ondelete="SET NULL")),
+    Column("user_id", UUID, ForeignKey("users.id", ondelete="SET NULL")),
     Column("role", String(10), nullable=False),
     Column("name", String(30)),  # the character's (players only)
     # The HP a player joined with, for (re)creating their token.
@@ -86,13 +98,13 @@ Index("uq_members_one_dm_per_session", members.c.session_id, unique=True,
 
 tokens = Table(
     "tokens", metadata,
-    Column("id", String(12), primary_key=True),
+    Column("id", UUID, primary_key=True),
     Column("seq", BigInteger, Identity(), nullable=False),  # placement order
-    Column("session_id", String(8), ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False),
+    Column("session_id", UUID, ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False),
     Column("kind", String(10), nullable=False),
     Column("monster", JSONB),  # monster tokens: the catalog entry when it was placed
     # Player tokens: the member's public id, and the character's name.
-    Column("owner", String(8), ForeignKey("members.id", ondelete="CASCADE")),
+    Column("owner", UUID, ForeignKey("members.id", ondelete="CASCADE")),
     Column("name", String(30)),
     # The token's centre, in grid squares within its zone (see board.py).
     Column("x", Float, nullable=False),
@@ -113,4 +125,18 @@ monster_catalog = Table(
     Column("key", String(50), primary_key=True),
     Column("data", JSONB, nullable=False),
     _timestamp("fetched_at"),
+)
+
+# A DM's saved encounters: the monsters on a board, to load onto any session later.
+encounters = Table(
+    "encounters", metadata,
+    Column("id", UUID, primary_key=True),
+    Column("user_id", UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
+    Column("name", String(60), nullable=False),
+    # [{"monster": catalog entry, "x": centre, "y": centre, "hp_max": int or null}, ...]
+    Column("monsters", JSONB, nullable=False),
+    _timestamp("created_at"),
+    _timestamp("updated_at"),
+    # Saving under a name you've used replaces that encounter. (Also indexes user_id.)
+    UniqueConstraint("user_id", "name", name="uq_encounters_user_id_name"),
 )

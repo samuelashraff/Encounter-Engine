@@ -17,21 +17,23 @@ depends_on = None
 def upgrade() -> None:
     op.create_table(
         "sessions",
-        sa.Column("id", sa.String(8), nullable=False),
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("code", sa.String(8), nullable=False),
         sa.Column("title", sa.String(60), nullable=False),
         sa.Column("cols", sa.Integer(), nullable=False),
         sa.Column("rows", sa.Integer(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.PrimaryKeyConstraint("id", name="pk_sessions"),
+        sa.UniqueConstraint("code", name="uq_sessions_code"),
     )
     op.create_index("ix_sessions_updated_at", "sessions", ["updated_at"])
 
     op.create_table(
         "members",
-        sa.Column("id", sa.String(8), nullable=False),
-        sa.Column("session_id", sa.String(8), nullable=False),
-        sa.Column("player_id", sa.String(36), nullable=False),
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("session_id", sa.Uuid(), nullable=False),
+        sa.Column("player_id", sa.Uuid(), nullable=False),
         sa.Column("role", sa.String(10), nullable=False),
         sa.Column("name", sa.String(30), nullable=True),
         sa.Column("start_hp_current", sa.Integer(), nullable=True),
@@ -48,12 +50,12 @@ def upgrade() -> None:
 
     op.create_table(
         "tokens",
-        sa.Column("id", sa.String(12), nullable=False),
+        sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("seq", sa.BigInteger(), sa.Identity(), nullable=False),
-        sa.Column("session_id", sa.String(8), nullable=False),
+        sa.Column("session_id", sa.Uuid(), nullable=False),
         sa.Column("kind", sa.String(10), nullable=False),
         sa.Column("monster", postgresql.JSONB(), nullable=True),
-        sa.Column("owner", sa.String(8), nullable=True),
+        sa.Column("owner", sa.Uuid(), nullable=True),
         sa.Column("name", sa.String(30), nullable=True),
         sa.Column("x", sa.Float(), nullable=False),
         sa.Column("y", sa.Float(), nullable=False),

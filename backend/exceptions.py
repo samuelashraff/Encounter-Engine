@@ -55,6 +55,12 @@ class NotInSessionException(AppException):
     code = "not_in_session"
 
 
+class NotSessionOwnerException(AppException):
+    """Only the account that created a session may delete it."""
+    code = "not_session_owner"
+    status_code = 403
+
+
 # --- roles ----------------------------------------------------------------------------------
 
 class DmTakenException(AppException):
@@ -112,6 +118,11 @@ class OwnHpOnlyException(PermissionDeniedException):
     code = "own_hp_only"
 
 
+class OnlyDmUsesEncountersException(PermissionDeniedException):
+    """Saving the board as an encounter, or loading one onto it, is the DM's job."""
+    code = "only_dm_encounters"
+
+
 # --- the board ------------------------------------------------------------------------------
 
 class OffBoardException(AppException):
@@ -151,6 +162,19 @@ class UnknownMonsterException(AppException):
 class CatalogLoadingException(AppException):
     code = "catalog_loading"
     status_code = 503
+
+
+# --- saved encounters -----------------------------------------------------------------------
+
+class EncounterNotFoundException(AppException):
+    """No saved encounter with that id in this account (or it was just deleted)."""
+    code = "encounter_not_found"
+    status_code = 404
+
+
+class NothingToSaveException(AppException):
+    """There are no monsters on the board to save as an encounter."""
+    code = "nothing_to_save"
 
 
 # --- accounts -------------------------------------------------------------------------------

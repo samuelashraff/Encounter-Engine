@@ -40,12 +40,14 @@ Defaults work out of the box for `localhost`. To change them, copy `.env.example
 |---|---|---|
 | `ALLOWED_ORIGINS` | `http://localhost:5173` | Comma-separated frontend origins the backend accepts (CORS + sockets) |
 | `VITE_BACKEND_URL` | *(empty)* | Backend URL used by the browser. Empty means port 8000 on the same host that served the page |
-| `SESSION_TTL_SECONDS` | `86400` (24h) | Sessions are kept while empty and expire after this long without any activity |
+| `SESSION_TTL_SECONDS` | `86400` (24h) | Sessions without an owner (from before accounts) expire after this long without any activity. Sessions created by an account are kept until their DM deletes them |
 | `COOKIE_SECURE` | `false` | Send the login cookie over HTTPS only. Set to `true` once the app is served over HTTPS; leave `false` for plain-http local and LAN play |
 | `POSTGRES_PORT` | `5433` | Port on your machine for the PostgreSQL container (not the usual 5432, which a local Postgres often uses); only needed outside Docker |
 
 Only the DM needs an account (to create sessions and run them); players join with the session code
-as guests. Players are identified per browser (an id kept in localStorage), so reloading the page
+as guests. A DM's sessions are kept until they delete them, and listed under *My sessions* on the home
+page. The DM can save the monsters on a board as an encounter in their account (*Save encounter* in the
+session menu) and load it onto any of their sessions later (*Load encounter*). Players are identified per browser (an id kept in localStorage), so reloading the page
 keeps you in your session, and two tabs in the same browser count as one player. To try the app as two
 different players on one machine, use a private window or a second browser.
 

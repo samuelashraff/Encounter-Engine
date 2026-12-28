@@ -1,6 +1,7 @@
 """Who may do what with tokens, by role (roles are chosen on joining; see handlers.py).
 
-    DM       adds, moves and removes monsters; moves and removes any token; changes anyone's HP
+    DM       adds, moves and removes monsters; moves and removes any token; changes anyone's HP;
+             saves the board's monsters as an encounter, and loads saved encounters onto it
     player   moves their own token, anywhere (on the board or in the starting area), and
              changes their own HP
 
@@ -11,7 +12,8 @@ isn't allowed. The frontend mirrors these rules so the board only lets you drag 
 """
 from exceptions import (NoRoleException, OnlyDmAddsMonstersException,
                         OnlyDmEditsMonsterHpException, OnlyDmMovesMonstersException,
-                        OnlyDmRemovesTokensException, OwnHpOnlyException, OwnTokenOnlyException)
+                        OnlyDmRemovesTokensException, OnlyDmUsesEncountersException,
+                        OwnHpOnlyException, OwnTokenOnlyException)
 
 
 def require_role(member: dict | None) -> dict:
@@ -49,3 +51,9 @@ def require_can_edit_hp(member: dict | None, token: dict) -> None:
         raise OnlyDmEditsMonsterHpException()
     if token["owner"] != member["id"]:
         raise OwnHpOnlyException()
+
+
+def require_can_use_encounters(member: dict | None) -> None:
+    """Saving the board as an encounter, or loading one onto it."""
+    if require_role(member)["role"] != "dm":
+        raise OnlyDmUsesEncountersException()

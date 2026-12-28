@@ -117,6 +117,22 @@
   color: var(--mui-palette-text-secondary);
 }
 
+/* "My sessions": the session's link fills the row; its delete button sits at the end. */
+.home-mine-item {
+  display: flex;
+  align-items: center;
+  padding-right: 8px;
+}
+.home-mine-item .home-recent-link {
+  flex: 1;
+  min-width: 0;
+}
+.home-dialog-text {
+  margin: 0;
+  line-height: 1.5;
+  color: var(--mui-palette-text-secondary);
+}
+
 @media (max-width: 599.95px) {
   .home-main {
     padding-top: 32px;

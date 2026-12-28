@@ -3,17 +3,18 @@ import asyncio
 import re
 
 from store import DEFAULT_BOARD_COLS as COLS, DEFAULT_BOARD_ROWS as ROWS
-from tests.helpers import GOBLIN, error
+from tests.helpers import GOBLIN, UUID_PATTERN, error, session_id_for
 
 
 async def test_create_and_join_share_session_state(new_player):
     dm = await new_player(account=True)
-    session_id = await dm.create("Goblin ambush")
+    code = await dm.create("Goblin ambush")
 
     player = await new_player()
-    state = await player.join(session_id)
+    state = await player.join(code)
 
-    assert state["session"] == {"id": session_id, "title": "Goblin ambush", "cols": COLS, "rows": ROWS}
+    # Clients know a session by its code; its id stays on the server.
+    assert state["session"] == {"code": code, "title": "Goblin ambush", "cols": COLS, "rows": ROWS}
     assert state["tokens"] == []
     assert state["num_players"] == 2
     assert (await dm.wait_for("players_changed"))["num_players"] == 2
@@ -21,24 +22,24 @@ async def test_create_and_join_share_session_state(new_player):
 
 async def test_joining_your_own_session_again_is_harmless(new_player):
     dm = await new_player(account=True)
-    session_id = await dm.create()
+    code = await dm.create()
     # The session page re-joins after create; that must not double-count the player.
-    assert (await dm.join(session_id))["num_players"] == 1
+    assert (await dm.join(code))["num_players"] == 1
 
 
 async def test_joining_unknown_or_malformed_sessions_fails(new_player):
     player = await new_player()
-    assert await player.call("join_session", {"session_id": "00000000"}) == error("session_not_found")
-    malformed = await player.call("join_session", {"session_id": "../../etc"})
+    assert await player.call("join_session", {"code": "00000000"}) == error("session_not_found")
+    malformed = await player.call("join_session", {"code": "../../etc"})
     assert malformed["ok"] is False
     assert malformed["error"]["code"] == "invalid_request"
-    assert "session_id" in malformed["error"]["detail"]  # says which field, for developers
+    assert "code" in malformed["error"]["detail"]  # says which field, for developers
 
 
 async def test_sockets_outside_a_session_cannot_change_it(new_player):
     """#17: the session comes from the server's record of who joined, not the message."""
     dm = await new_player(account=True)
-    session_id = await dm.create_as_dm()
+    code = await dm.create_as_dm()
     token = await dm.add_goblin(0.5, 0.5)
 
     outsider = await new_player()
@@ -51,10 +52,10 @@ async def test_sockets_outside_a_session_cannot_change_it(new_player):
 
     # Naming the session in the message (the old protocol) doesn't work either.
     old_style = await outsider.call("add_token", {
-        "session_id": session_id, "monster_index": "goblin", "x": 0.1, "y": 0.1})
+        "session_id": code, "monster_index": "goblin", "x": 0.1, "y": 0.1})
     assert old_style["ok"] is False
 
-    state = await (await new_player()).join(session_id)
+    state = await (await new_player()).join(code)
     assert [(t["id"], t["x"], t["y"]) for t in state["tokens"]] == [(token["id"], 0.5, 0.5)]
     assert dm.received("token_moved") == [] and dm.received("token_removed") == []
 
@@ -79,12 +80,12 @@ async def test_invalid_token_requests_are_rejected(new_player):
 
 async def test_token_lifecycle_uses_server_side_monster_data(new_player):
     dm = await new_player(account=True)
-    session_id = await dm.create_as_dm()
+    code = await dm.create_as_dm()
     player = await new_player()
-    await player.join(session_id)
+    await player.join(code)
 
     token = await dm.add_goblin(0.25, 0.75)
-    assert re.fullmatch(r"[0-9a-f]{12}", token["id"])
+    assert re.fullmatch(UUID_PATTERN, token["id"])
     assert token == {"id": token["id"], "kind": "monster", "monster": GOBLIN,
                      "x": 0.25, "y": 0.75, "zone": "board", "hp": {"current": 7, "max": 7}}
     # Players only learn whether a monster is down, not its HP (see test_hp.py).
@@ -101,14 +102,14 @@ async def test_token_lifecycle_uses_server_side_monster_data(new_player):
 
     # Moving a removed token fails and doesn't bring it back.
     assert await dm.call("move_token", {"token_id": token["id"], "x": 0.1, "y": 0.1}) == error("token_not_found")
-    assert (await (await new_player()).join(session_id))["tokens"] == []
+    assert (await (await new_player()).join(code))["tokens"] == []
 
 
 async def test_removing_an_already_removed_token_is_harmless(new_player):
     dm = await new_player(account=True)
-    session_id = await dm.create_as_dm()
+    code = await dm.create_as_dm()
     other_tab = await new_player(dm.player_id)  # the DM again, in a second tab
-    await other_tab.join(session_id)
+    await other_tab.join(code)
     token = await dm.add_goblin()
 
     acks = await asyncio.gather(
@@ -123,9 +124,9 @@ async def test_removing_an_already_removed_token_is_harmless(new_player):
 async def test_simultaneous_moves_are_all_saved(new_player, store):
     """#19: two moves of different tokens at once must not overwrite each other."""
     dm = await new_player(account=True)
-    session_id = await dm.create_as_dm()
+    code = await dm.create_as_dm()
     other_tab = await new_player(dm.player_id)  # only the DM moves monsters: a second DM tab
-    await other_tab.join(session_id)
+    await other_tab.join(code)
     # On separate rows, so they never collide.
     first, second = await dm.add_goblin(0.5, 0.5), await dm.add_goblin(0.5, 3.5)
 
@@ -136,15 +137,15 @@ async def test_simultaneous_moves_are_all_saved(new_player, store):
             other_tab.call("move_token", {"token_id": second["id"], "x": x, "y": 3.5}),
         )
         assert all(ack["ok"] for ack in acks)
-        saved = {t["id"]: (t["x"], t["y"]) for t in await store.list_tokens(session_id)}
+        saved = {t["id"]: (t["x"], t["y"]) for t in await store.list_tokens(await session_id_for(store, code))}
         assert saved == {first["id"]: (x, 0.5), second["id"]: (x, 3.5)}
 
 
 async def test_leaving_updates_the_count_and_revokes_access(new_player):
     dm = await new_player(account=True)
-    session_id = await dm.create()
+    code = await dm.create()
     player = await new_player()
-    await player.join(session_id)
+    await player.join(code)
 
     assert await player.call("leave_session") == {"ok": True}
     assert (await dm.wait_for("players_changed", count=2))["num_players"] == 1
@@ -153,9 +154,9 @@ async def test_leaving_updates_the_count_and_revokes_access(new_player):
 
 async def test_disconnecting_counts_as_leaving(new_player):
     dm = await new_player(account=True)
-    session_id = await dm.create()
+    code = await dm.create()
     player = await new_player()
-    await player.join(session_id)
+    await player.join(code)
 
     await player.sio.disconnect()
     assert (await dm.wait_for("players_changed", count=2))["num_players"] == 1

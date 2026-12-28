@@ -2,7 +2,8 @@ const STORAGE_KEY = 'encounter-engine.recent-sessions';
 const MAX_SESSIONS = 5;
 
 export interface RecentSession {
-    id: string;
+    /** The session's code (what players join with). */
+    code: string;
     title: string;
     /** When this browser last opened the session (ms since epoch). */
     visitedAt: number;
@@ -10,7 +11,7 @@ export interface RecentSession {
 
 function isRecentSession(value: unknown): value is RecentSession {
     const v = value as RecentSession;
-    return !!v && typeof v.id === 'string' && typeof v.title === 'string' && typeof v.visitedAt === 'number';
+    return !!v && typeof v.code === 'string' && typeof v.title === 'string' && typeof v.visitedAt === 'number';
 }
 
 /**
@@ -35,11 +36,11 @@ function save(sessions: RecentSession[]) {
 }
 
 /** Put a session at the top of the list (call after joining it). */
-export function rememberSession(id: string, title: string) {
-    save([{ id, title, visitedAt: Date.now() }, ...getRecentSessions().filter((s) => s.id !== id)]);
+export function rememberSession(code: string, title: string) {
+    save([{ code, title, visitedAt: Date.now() }, ...getRecentSessions().filter((s) => s.code !== code)]);
 }
 
 /** Drop a session from the list, e.g. because it has expired. */
-export function forgetSession(id: string) {
-    save(getRecentSessions().filter((s) => s.id !== id));
+export function forgetSession(code: string) {
+    save(getRecentSessions().filter((s) => s.code !== code));
 }

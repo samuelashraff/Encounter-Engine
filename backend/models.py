@@ -9,14 +9,18 @@ from auth import MAX_PASSWORD_LENGTH
 # handlers also check positions against the session's actual board size.
 MAX_BOARD_SQUARES = 500
 Coordinate = Annotated[float, Field(ge=0, le=MAX_BOARD_SQUARES, allow_inf_nan=False)]
-SessionId = Annotated[str, Field(pattern=r"^[0-9a-f]{8}$")]
+# Ids are lowercase UUIDs (db.py), except a session's, which clients never see: they know a
+# session by its code, the 8 hex characters players type and share.
+UuidString = Annotated[str, Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")]
+SessionCode = Annotated[str, Field(pattern=r"^[0-9a-f]{8}$")]
 # Hit points. The upper limit is only a sanity check (the Tarrasque has 676).
 MAX_HP = 9999
 HitPoints = Annotated[int, Field(ge=0, le=MAX_HP)]
 MaxHitPoints = Annotated[int, Field(ge=1, le=MAX_HP)]
-TokenId = Annotated[str, Field(pattern=r"^[0-9a-f]{12}$")]
-# A lowercase UUID the browser generates once and keeps, so a player survives reloads.
-PlayerId = Annotated[str, Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")]
+TokenId = UuidString
+# The UUID the browser generates once and keeps, so a player survives reloads.
+PlayerId = UuidString
+EncounterId = UuidString
 
 
 class Request(BaseModel):
@@ -55,11 +59,39 @@ class CreateSession(Request):
 
 
 class JoinSession(Request):
-    session_id: SessionId
+    code: SessionCode
 
 
 class LeaveSession(Request):
     pass
+
+
+class ListMySessions(Request):
+    pass
+
+
+class DeleteSession(Request):
+    code: SessionCode
+
+
+# --- saved encounters -------------------------------------------------------------------------
+
+class ListEncounters(Request):
+    pass
+
+
+class SaveEncounter(Request):
+    """Save the monsters on the board under this name (replacing a saved encounter with the
+    same name)."""
+    name: Annotated[str, Field(min_length=1, max_length=60)]
+
+
+class LoadEncounter(Request):
+    encounter_id: EncounterId
+
+
+class DeleteEncounter(Request):
+    encounter_id: EncounterId
 
 
 class ChooseRole(Request):

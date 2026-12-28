@@ -4,7 +4,7 @@ import TopBar from './TopBar';
 import '../styles/SessionUnavailable.css';
 
 interface SessionUnavailableProps {
-    sessionId: string;
+    sessionCode: string;
     /** 'not-found': no such session (wrong code or expired). 'failed': joining went wrong. */
     reason: 'not-found' | 'failed';
     /** What went wrong, for 'failed'. */
@@ -13,7 +13,7 @@ interface SessionUnavailableProps {
 }
 
 /** Shown instead of the board when the session can't be joined. */
-export default function SessionUnavailable({ sessionId, reason, message, onRetry }: SessionUnavailableProps) {
+export default function SessionUnavailable({ sessionCode, reason, message, onRetry }: SessionUnavailableProps) {
     return (
         <div className="app-root">
             <TopBar />
@@ -23,7 +23,7 @@ export default function SessionUnavailable({ sessionId, reason, message, onRetry
                         <>
                             <h1 className="session-unavailable-title">Session not found</h1>
                             <p className="session-unavailable-text">
-                                There's no active session with the code “{sessionId}”. Check it for typos.
+                                There's no active session with the code “{sessionCode}”. Check it for typos.
                                 Sessions also expire when nobody has used them for a while.
                             </p>
                         </>

@@ -10,6 +10,10 @@ the account it's logged in to (user_id, from the login cookie; None for guests) 
 creates or joins one, its session_id. The session is never taken from the message, so
 sockets can only touch their own session.
 
+Ids: every row's id is a UUID (see db.py). Clients know a session only by its short code (what
+players type and share, and what's in the URL); join_session finds the session by it, and from
+then on the server uses the session's id.
+
 Players are identified by the player_id their browser keeps, not by socket, so reloading the
 page (a new socket) is the same player, and two tabs count as one player. Only DMs need an
 account: creating a session and taking the DM role require being logged in, and a DM's role
@@ -20,13 +24,23 @@ served) or a player with a character name. Whoever creates a session is not auto
 DM. The choice is kept per player for the whole session, and decides what they may do with
 tokens (permissions.py).
 
+Keeping sessions: a session belongs to the account that created it and is kept until that
+account deletes it (list_my_sessions, delete_session). Deleting one sends everyone still in it
+session_deleted.
+
+Saved encounters: the DM can save the monsters on the board under a name in their account
+(save_encounter) and load a saved one onto any session they're the DM of (load_encounter),
+which replaces the monsters there. Players' tokens stay put; a saved monster whose space a
+player's token now holds is skipped. Loaded monsters start at full health.
+
 Hit points: the DM sees every token's HP; players see every player's HP, but of a monster
 only whether it's down. That's enforced here, not just on screen: each socket is also in one
 of two rooms for its session, the DM's or the table's, and anything carrying HP is sent to each
 in the form it may see. Monster HP numbers never reach players' browsers.
 
 Server -> room broadcasts: token_added, token_moved, token_removed, hp_changed, players_changed
-(the player count and the cast: who's the DM, who plays whom, and who is connected).
+(the player count and the cast: who's the DM, who plays whom, and who is connected), and
+session_deleted.
 """
 import functools
 import logging
@@ -35,21 +49,23 @@ from http.cookies import CookieError, SimpleCookie
 from pydantic import ValidationError
 from socketio.exceptions import ConnectionRefusedError
 
-from models import (AddToken, ChangeHp, ChooseRole, ConnectAuth, CreateSession, JoinSession,
-                    LeaveSession, MoveToken, RemoveToken, SetHp)
+from models import (AddToken, ChangeHp, ChooseRole, ConnectAuth, CreateSession, DeleteEncounter,
+                    DeleteSession, JoinSession, LeaveSession, ListEncounters, ListMySessions,
+                    LoadEncounter, MoveToken, RemoveToken, SaveEncounter, SetHp)
 from auth import LOGIN_COOKIE
 from board import in_zone, is_free, spot_for_new_player, token_squares
-from exceptions import (AppException, CatalogLoadingException, HpNotSetException,
-                        HpOutOfRangeException, HpRequiredException, InvalidRequestException,
-                        LoginRequiredException,
-                        NameRequiredException, NotInSessionException, OffBoardException,
+from exceptions import (AppException, CatalogLoadingException, EncounterNotFoundException,
+                        HpNotSetException, HpOutOfRangeException, HpRequiredException,
+                        InvalidRequestException, LoginRequiredException,
+                        NameRequiredException, NothingToSaveException, NotInSessionException,
+                        OffBoardException,
                         SessionExpiredException, SessionNotFoundException, SpaceTakenException,
                         StartingAreaIsForPlayersException, TokenNotFoundException,
                         UnknownMonsterException)
 from monsters import MonsterCatalog
 from permissions import (require_can_add_monster, require_can_edit_hp, require_can_move,
-                         require_can_remove)
-from store import AccountStore, SessionStore, public_member
+                         require_can_remove, require_can_use_encounters)
+from store import AccountStore, EncounterStore, SessionStore, public_member, public_session
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -104,7 +120,8 @@ def login_token_from(environ: dict) -> str | None:
     return morsel.value if morsel else None
 
 
-def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog, accounts: AccountStore):
+def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog, accounts: AccountStore,
+                      encounter_store: EncounterStore):
     """Register all socket event handlers with the sio instance."""
 
     # Placing or moving a token is "is that space free? -> put it there". Both steps run in a
@@ -141,6 +158,13 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog, account
             await sio.save_session(sid, {**state, "session_id": None})
             raise SessionExpiredException()
         return session
+
+    async def require_user_id(sid) -> str:
+        """The account this socket is logged in to; raises if it's a guest's."""
+        user_id = (await sio.get_session(sid)).get("user_id")
+        if user_id is None:
+            raise LoginRequiredException()
+        return user_id
 
     async def member_of(sid, session_id: str) -> dict | None:
         """This socket's role in the session (its account's, if logged in, else its browser's),
@@ -228,8 +252,9 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog, account
     async def session_state(sid, session_id: str) -> dict:
         member = await member_of(sid, session_id)
         to_dm = member is not None and member["role"] == "dm"
+        session = await store.get_session(session_id)
         return {
-            "session": await store.get_session(session_id),
+            "session": public_session(session) if session else None,
             "tokens": [shown_token(t, to_dm) for t in await store.list_tokens(session_id)],
             **await players_state(session_id),
             # This player's role ({id, role, name}), or None until they choose one.
@@ -258,30 +283,43 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog, account
     @event("create_session")
     async def create_session(sid, data):
         request = parse(CreateSession, data)
-        user_id = (await sio.get_session(sid)).get("user_id")
-        if user_id is None:
-            raise LoginRequiredException()
+        user_id = await require_user_id(sid)
         await leave_current(sid)
         session = await store.create_session(request.title, owner_user_id=user_id)
         await enter(sid, session["id"])
-        return ok(session=session)
+        return ok(session=public_session(session))
 
     @event("join_session")
     async def join_session(sid, data):
         request = parse(JoinSession, data)
-        if await current_session_id(sid) != request.session_id:
-            if not await store.session_exists(request.session_id):
-                raise SessionNotFoundException()
+        session = await store.find_session(request.code)
+        if session is None:
+            raise SessionNotFoundException()
+        session_id = session["id"]
+        if await current_session_id(sid) != session_id:
             await leave_current(sid)
-            await enter(sid, request.session_id)
-        await assign_view(sid, request.session_id)  # their role may have changed in another tab
-        await ensure_player_token(sid, request.session_id)
-        return ok(**await session_state(sid, request.session_id))
+            await enter(sid, session_id)
+        await assign_view(sid, session_id)  # their role may have changed in another tab
+        await ensure_player_token(sid, session_id)
+        return ok(**await session_state(sid, session_id))
 
     @event("leave_session")
     async def leave_session(sid, data):
         parse(LeaveSession, data)
         await leave_current(sid)
+        return ok()
+
+    @event("list_my_sessions")
+    async def list_my_sessions(sid, data):
+        parse(ListMySessions, data)
+        return ok(sessions=await store.owned_sessions(await require_user_id(sid)))
+
+    @event("delete_session")
+    async def delete_session(sid, data):
+        request = parse(DeleteSession, data)
+        session_id = await store.delete_session(request.code, await require_user_id(sid))
+        # Anyone still in it is sent back to the start (their next request would fail anyway).
+        await sio.emit("session_deleted", {"code": request.code}, room=session_id)
         return ok()
 
     @event("choose_role")
@@ -398,3 +436,66 @@ def register_handlers(sio, store: SessionStore, catalog: MonsterCatalog, account
         hp = {"current": request.current, "max": request.max}
         await broadcast_hp(session_id, token, hp)
         return ok(hp=hp)
+
+    # --- saved encounters -----------------------------------------------------------------
+
+    async def require_dm_account(sid) -> tuple[dict, str]:
+        """For saving and loading encounters: this socket's session, and its account, which
+        must be the session's DM."""
+        session = await require_session(sid)
+        require_can_use_encounters(await member_of(sid, session["id"]))
+        return session, await require_user_id(sid)
+
+    @event("list_encounters")
+    async def list_encounters(sid, data):
+        parse(ListEncounters, data)
+        return ok(encounters=await encounter_store.list_for(await require_user_id(sid)))
+
+    @event("save_encounter")
+    async def save_encounter(sid, data):
+        request = parse(SaveEncounter, data)
+        session, user_id = await require_dm_account(sid)
+        # What each monster is, where it stands and its max HP (it comes back at full health).
+        monsters = [{"monster": t["monster"], "x": t["x"], "y": t["y"], "hp_max": t["hp"]["max"] if t["hp"] else None}
+                    for t in await store.list_tokens(session["id"]) if t["kind"] == "monster"]
+        if not monsters:
+            raise NothingToSaveException()
+        encounter, replaced = await encounter_store.save(user_id, request.name, monsters)
+        return ok(encounter=encounter, replaced=replaced)
+
+    @event("load_encounter")
+    async def load_encounter(sid, data):
+        request = parse(LoadEncounter, data)
+        session, user_id = await require_dm_account(sid)
+        session_id = session["id"]
+        encounter = await encounter_store.get(user_id, request.encounter_id)
+        if encounter is None:
+            raise EncounterNotFoundException()
+        placed, skipped = [], 0
+        async with store.board(session_id) as board:
+            removed = await board.remove_monsters()
+            occupied = await board.list_tokens()  # the players' tokens, then each monster placed
+            for saved in encounter["monsters"]:
+                token = {"id": store.new_token_id(), "kind": "monster", "monster": saved["monster"]}
+                x, y = saved["x"], saved["y"]
+                # Skip a monster whose space a player's token holds now (or that's off this board).
+                if not in_zone(session, "board", x, y) or not is_free(occupied, "board", x, y, token_squares(token)):
+                    skipped += 1
+                    continue
+                hp = {"current": saved["hp_max"], "max": saved["hp_max"]} if saved["hp_max"] else None
+                await board.add_token(token, x, y, "board", hp)
+                token = {**token, "x": x, "y": y, "zone": "board", "hp": hp}
+                occupied.append(token)
+                placed.append(token)
+        for token_id in removed:
+            await sio.emit("token_removed", {"token_id": token_id}, room=session_id)
+        for token in placed:
+            await broadcast_token_added(session_id, token)
+        return ok(placed=len(placed), skipped=skipped)
+
+    @event("delete_encounter")
+    async def delete_encounter(sid, data):
+        request = parse(DeleteEncounter, data)
+        if not await encounter_store.delete(await require_user_id(sid), request.encounter_id):
+            raise EncounterNotFoundException()
+        return ok()

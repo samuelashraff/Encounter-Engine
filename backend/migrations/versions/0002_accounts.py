@@ -16,7 +16,7 @@ depends_on = None
 def upgrade() -> None:
     op.create_table(
         "users",
-        sa.Column("id", sa.String(36), nullable=False),
+        sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("email", sa.String(254), nullable=False),
         sa.Column("display_name", sa.String(50), nullable=False),
         sa.Column("password_hash", sa.String(255), nullable=True),
@@ -27,23 +27,25 @@ def upgrade() -> None:
 
     op.create_table(
         "auth_sessions",
-        sa.Column("id", sa.String(64), nullable=False),
-        sa.Column("user_id", sa.String(36), nullable=False),
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("token_hash", sa.String(64), nullable=False),
+        sa.Column("user_id", sa.Uuid(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
         sa.PrimaryKeyConstraint("id", name="pk_auth_sessions"),
+        sa.UniqueConstraint("token_hash", name="uq_auth_sessions_token_hash"),
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], name="fk_auth_sessions_user_id_users",
                                 ondelete="CASCADE"),
     )
     op.create_index("ix_auth_sessions_user_id", "auth_sessions", ["user_id"])
     op.create_index("ix_auth_sessions_expires_at", "auth_sessions", ["expires_at"])
 
-    op.add_column("sessions", sa.Column("owner_user_id", sa.String(36), nullable=True))
+    op.add_column("sessions", sa.Column("owner_user_id", sa.Uuid(), nullable=True))
     op.create_foreign_key("fk_sessions_owner_user_id_users", "sessions", "users",
                           ["owner_user_id"], ["id"], ondelete="SET NULL")
     op.create_index("ix_sessions_owner_user_id", "sessions", ["owner_user_id"])
 
-    op.add_column("members", sa.Column("user_id", sa.String(36), nullable=True))
+    op.add_column("members", sa.Column("user_id", sa.Uuid(), nullable=True))
     op.create_foreign_key("fk_members_user_id_users", "members", "users",
                           ["user_id"], ["id"], ondelete="SET NULL")
 

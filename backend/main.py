@@ -16,7 +16,7 @@ from auth_routes import auth_router
 from exceptions import AppException, CatalogLoadingException, InvalidRequestException
 from handlers import register_handlers
 from monsters import MonsterCatalog
-from store import AccountStore, CatalogCache, SessionStore
+from store import AccountStore, CatalogCache, EncounterStore, SessionStore
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -48,7 +48,7 @@ def create_app(engine: AsyncEngine | None = None, catalog: MonsterCatalog | None
     sio = socketio.AsyncServer(async_mode='asgi', cors_allowed_origins=config.ALLOWED_ORIGINS)
     store = SessionStore(engine, ttl_seconds=config.SESSION_TTL_SECONDS)
     accounts = AccountStore(engine)
-    register_handlers(sio, store, catalog, accounts)
+    register_handlers(sio, store, catalog, accounts, EncounterStore(engine))
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):

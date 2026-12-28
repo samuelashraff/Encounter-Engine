@@ -49,6 +49,11 @@ every start). To change the schema:
 3. Run the tests: they apply every migration to an empty database, and fail if the result
    doesn't match `db.py`.
 
+Every table's `id` is a random UUID (`uuid4`, made in Python) in PostgreSQL's native `uuid` type;
+the code handles them as strings. Clients never see a session's id: they know a session by its
+`code`, the 8 hex characters players type and share. (The monster catalog cache is the one table
+without an id: it's looked up by name.)
+
 ## Tests
 
 The tests use a real PostgreSQL database (they empty it, so never point them at real data) and a
@@ -74,6 +79,19 @@ token; the database stores only its SHA-256 (`auth_sessions`). A login lasts 30 
 most once a day while it's used. Passwords are hashed with Argon2 and need at least 8
 characters including a number; five failed logins for an email within 15 minutes lock it for
 the rest of that window. Sockets read the same cookie when they connect.
+
+## Keeping sessions and saved encounters
+
+A session belongs to the account that created it (`sessions.owner_user_id`) and never expires;
+its owner sees it in `list_my_sessions` and can `delete_session` it, which sends
+`session_deleted` to everyone still in it. Only sessions without an owner (from before accounts)
+still expire after `SESSION_TTL_SECONDS`.
+
+The DM can `save_encounter`: the monsters on the board (catalog entry, position, max HP) go into
+the `encounters` table under a name, unique per account, so saving under the same name updates
+it. `load_encounter` replaces a session's monsters with a saved encounter's, at full health;
+players' tokens stay put, and a monster whose space a player's token holds is skipped (the reply
+says how many). `list_encounters` and `delete_encounter` manage them.
 
 ## Socket events
 

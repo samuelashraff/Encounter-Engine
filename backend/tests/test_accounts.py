@@ -152,17 +152,17 @@ async def test_creating_a_session_needs_an_account(new_player, engine):
     assert await guest.call("create_session", {"title": "Ambush"}) == error("login_required")
 
     dm = await new_player(account=True)
-    session_id = await dm.create()
+    code = await dm.create()
     async with engine.connect() as conn:
-        owner = await conn.scalar(text("SELECT owner_user_id FROM sessions WHERE id = :id"), {"id": session_id})
-    assert owner == dm.user["id"]  # the creator owns it
+        owner = await conn.scalar(text("SELECT owner_user_id FROM sessions WHERE code = :code"), {"code": code})
+    assert str(owner) == dm.user["id"]  # the creator owns it
 
 
 async def test_only_logged_in_people_can_be_the_dm_but_guests_can_play(new_player):
     dm = await new_player(account=True)
-    session_id = await dm.create()
+    code = await dm.create()
     guest = await new_player()
-    await guest.join(session_id)
+    await guest.join(code)
 
     assert await guest.call("choose_role", {"role": "dm"}) == error("login_required")
     assert (await guest.call("choose_role", {"role": "player", "name": "Thorin", **PLAYER_HP}))["ok"]
@@ -170,11 +170,11 @@ async def test_only_logged_in_people_can_be_the_dm_but_guests_can_play(new_playe
 
 async def test_the_dm_role_follows_the_account_to_another_device(new_player):
     laptop = await new_player(account=True)
-    session_id = await laptop.create_as_dm()
+    code = await laptop.create_as_dm()
 
     # The same account on another device (a different browser, so a different player_id).
     other_device = await new_player(login_token=laptop.login_token)
-    state = await other_device.join(session_id)
+    state = await other_device.join(code)
     assert state["you"]["role"] == "dm"
 
     await laptop.sio.disconnect()

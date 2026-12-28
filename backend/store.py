@@ -1,8 +1,10 @@
 """All database access for sessions and tokens (PostgreSQL; the schema is in db.py).
 
-Sessions are never deleted when they empty: they expire after `ttl_seconds` without activity.
-Every change bumps the session's updated_at; an expired session is treated as gone straight
-away, and delete_expired() (run periodically by main.py) removes its rows.
+Sessions are never deleted when they empty. One that belongs to an account (every session
+created since accounts arrived) is kept until its owner deletes it. One without an owner (from
+before accounts, or whose owner's account is gone) expires after `ttl_seconds` without activity:
+every change and visit bumps the session's updated_at, an expired session is treated as gone
+straight away, and delete_expired() (run periodically by main.py) removes its rows.
 
 Changes that depend on the board as it stands ("is that space free? -> put the token there")
 run in a board transaction, which locks the session's row until it commits. That serialises
@@ -11,7 +13,7 @@ them per session, across any number of backend processes.
 Presence (who is connected right now) is kept in memory: connections live in this process,
 and none survive a restart.
 
-Accounts and logins are in AccountStore, at the end.
+Accounts and logins are in AccountStore, and DMs' saved encounters in EncounterStore, at the end.
 """
 import secrets
 import uuid
@@ -24,14 +26,26 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from auth import LOGIN_DAYS, new_login_token, token_hash
-from db import auth_sessions, members, monster_catalog, sessions, tokens, users
-from exceptions import DmTakenException, EmailTakenException, SessionExpiredException
+from db import auth_sessions, encounters, members, monster_catalog, sessions, tokens, users
+from exceptions import (DmTakenException, EmailTakenException, NotSessionOwnerException,
+                        SessionExpiredException, SessionNotFoundException)
 
 DEFAULT_TTL_SECONDS = 24 * 60 * 60
 # New sessions' board, in grid squares (5 ft each in D&D terms): about one room or clearing,
 # small enough to see whole with readable tokens. Existing sessions keep their own size.
 DEFAULT_BOARD_COLS = 20
 DEFAULT_BOARD_ROWS = 15
+
+
+def new_id() -> str:
+    """A fresh id for any row: a random UUID (see db.py)."""
+    return str(uuid.uuid4())
+
+
+def public_session(session: dict) -> dict:
+    """What clients see of a session: {code, title, cols, rows}. They know a session only by its
+    code; its id (a UUID) stays on the server."""
+    return {"code": session["code"], "title": session["title"], "cols": session["cols"], "rows": session["rows"]}
 
 
 def public_member(member: dict) -> dict:
@@ -84,6 +98,13 @@ class Board:
             .values(x=x, y=y, zone=zone).returning(tokens.c.id))
         return result.first() is not None
 
+    async def remove_monsters(self) -> list[str]:
+        """Remove every monster (players' tokens stay). Returns the removed tokens' ids."""
+        result = await self._conn.execute(
+            delete(tokens).where(tokens.c.session_id == self._session_id, tokens.c.kind == "monster")
+            .returning(tokens.c.id))
+        return [row.id for row in result]
+
 
 class SessionStore:
     def __init__(self, engine: AsyncEngine, ttl_seconds: int = DEFAULT_TTL_SECONDS):
@@ -95,8 +116,8 @@ class SessionStore:
         self._presence_by_user: dict[str, Counter] = defaultdict(Counter)
 
     def _fresh(self):
-        """Sessions that haven't expired."""
-        return sessions.c.updated_at > func.now() - self._ttl
+        """Sessions that haven't expired: those with an owner never do."""
+        return or_(sessions.c.owner_user_id.is_not(None), sessions.c.updated_at > func.now() - self._ttl)
 
     async def _touch(self, conn: AsyncConnection, session_id: str) -> None:
         await conn.execute(update(sessions).where(sessions.c.id == session_id).values(updated_at=func.now()))
@@ -119,30 +140,65 @@ class SessionStore:
 
     # --- sessions -------------------------------------------------------------------------
 
+    _session_columns = (sessions.c.id, sessions.c.code, sessions.c.title, sessions.c.cols, sessions.c.rows)
+
+    @staticmethod
+    def _session_from(row) -> dict:
+        """{id, code, title, cols, rows}. Send clients public_session(...) of it."""
+        return {"id": row.id, "code": row.code, "title": row.title, "cols": row.cols, "rows": row.rows}
+
     async def create_session(self, title: str, cols: int = DEFAULT_BOARD_COLS,
                              rows: int = DEFAULT_BOARD_ROWS, owner_user_id: str | None = None) -> dict:
         async with self._engine.begin() as conn:
             while True:
-                session_id = secrets.token_hex(4)
-                # An (unlikely) id collision just retries with another id.
-                created = await conn.scalar(
-                    pg_insert(sessions).values(id=session_id, title=title, cols=cols, rows=rows,
-                                               owner_user_id=owner_user_id)
-                    .on_conflict_do_nothing().returning(sessions.c.id))
-                if created:
-                    return {"id": session_id, "title": title, "cols": cols, "rows": rows}
+                # An (unlikely) clash with another session's code just retries with another.
+                row = (await conn.execute(
+                    pg_insert(sessions).values(id=new_id(), code=secrets.token_hex(4), title=title,
+                                               cols=cols, rows=rows, owner_user_id=owner_user_id)
+                    .on_conflict_do_nothing(constraint="uq_sessions_code")
+                    .returning(*self._session_columns))).first()
+                if row is not None:
+                    return self._session_from(row)
 
     async def get_session(self, session_id: str) -> dict | None:
-        async with self._engine.connect() as conn:
-            row = (await conn.execute(
-                select(sessions.c.title, sessions.c.cols, sessions.c.rows)
-                .where(sessions.c.id == session_id, self._fresh()))).first()
-        if row is None:
-            return None
-        return {"id": session_id, "title": row.title, "cols": row.cols, "rows": row.rows}
+        """The session with this id, or None if it's gone (or expired)."""
+        return await self._session_where(sessions.c.id == session_id)
 
-    async def session_exists(self, session_id: str) -> bool:
-        return await self.get_session(session_id) is not None
+    async def find_session(self, code: str) -> dict | None:
+        """The session players join with this code, or None if there's none (or it expired)."""
+        return await self._session_where(sessions.c.code == code)
+
+    async def _session_where(self, condition) -> dict | None:
+        async with self._engine.connect() as conn:
+            row = (await conn.execute(select(*self._session_columns).where(condition, self._fresh()))).first()
+        return self._session_from(row) if row else None
+
+    async def owned_sessions(self, user_id: str, limit: int = 100) -> list[dict]:
+        """The sessions this account created, most recently active first: {code, title,
+        created_at, updated_at, online}, where online is how many people are in it right now."""
+        async with self._engine.connect() as conn:
+            rows = (await conn.execute(
+                select(sessions.c.id, sessions.c.code, sessions.c.title, sessions.c.created_at, sessions.c.updated_at)
+                .where(sessions.c.owner_user_id == user_id)
+                .order_by(sessions.c.updated_at.desc(), sessions.c.code).limit(limit))).all()
+        return [{"code": row.code, "title": row.title, "created_at": row.created_at.isoformat(),
+                 "updated_at": row.updated_at.isoformat(), "online": len(self._presence.get(row.id, {}))}
+                for row in rows]
+
+    async def delete_session(self, code: str, user_id: str) -> str:
+        """Delete a session for good, with its members and tokens, and return its id. Only its
+        owner may: raises NotSessionOwnerException for anyone else, SessionNotFoundException if
+        there's no such session."""
+        async with self._engine.begin() as conn:
+            row = (await conn.execute(
+                select(sessions.c.id, sessions.c.owner_user_id).where(sessions.c.code == code, self._fresh())
+                .with_for_update())).first()
+            if row is None:
+                raise SessionNotFoundException()
+            if row.owner_user_id != user_id:
+                raise NotSessionOwnerException()
+            await conn.execute(delete(sessions).where(sessions.c.id == row.id))
+        return row.id
 
     async def delete_expired(self) -> int:
         """Remove sessions (and their members and tokens) that have expired. Returns how many."""
@@ -181,7 +237,7 @@ class SessionStore:
             if role == "dm" and await conn.scalar(select(members.c.id).where(in_session, members.c.role == "dm")):
                 raise DmTakenException()
             await conn.execute(insert(members).values(
-                id=secrets.token_hex(4), session_id=session_id, player_id=player_id, user_id=user_id,
+                id=new_id(), session_id=session_id, player_id=player_id, user_id=user_id,
                 role=role, name=name,
                 start_hp_current=start_hp["current"] if start_hp else None,
                 start_hp_max=start_hp["max"] if start_hp else None,
@@ -242,7 +298,7 @@ class SessionStore:
 
     @staticmethod
     def new_token_id() -> str:
-        return secrets.token_hex(6)
+        return new_id()
 
     async def _list_tokens(self, conn: AsyncConnection, session_id: str) -> list[dict]:
         rows = (await conn.execute(
@@ -336,7 +392,7 @@ class AccountStore:
         """A new account. Raises EmailTakenException if the email already has one."""
         async with self._engine.begin() as conn:
             row = (await conn.execute(
-                pg_insert(users).values(id=str(uuid.uuid4()), email=email.lower(), display_name=display_name,
+                pg_insert(users).values(id=new_id(), email=email.lower(), display_name=display_name,
                                         password_hash=password_hash)
                 .on_conflict_do_nothing(constraint="uq_users_email")
                 .returning(users))).first()
@@ -359,7 +415,8 @@ class AccountStore:
         token = new_login_token()
         async with self._engine.begin() as conn:
             await conn.execute(insert(auth_sessions).values(
-                id=token_hash(token), user_id=user_id, expires_at=func.now() + self._login_length))
+                id=new_id(), token_hash=token_hash(token), user_id=user_id,
+                expires_at=func.now() + self._login_length))
         return token
 
     async def user_for_login(self, token: str) -> tuple[dict, bool] | None:
@@ -370,12 +427,12 @@ class AccountStore:
             row = (await conn.execute(
                 select(users, auth_sessions.c.expires_at)
                 .join(auth_sessions, auth_sessions.c.user_id == users.c.id)
-                .where(auth_sessions.c.id == token_hash(token), auth_sessions.c.expires_at > func.now()))).first()
+                .where(auth_sessions.c.token_hash == token_hash(token), auth_sessions.c.expires_at > func.now()))).first()
             if row is None:
                 return None
             renewed = (await conn.execute(
                 update(auth_sessions)
-                .where(auth_sessions.c.id == token_hash(token),
+                .where(auth_sessions.c.token_hash == token_hash(token),
                        auth_sessions.c.expires_at < func.now() + self._login_length - timedelta(days=1))
                 .values(expires_at=func.now() + self._login_length)
                 .returning(auth_sessions.c.id))).first() is not None
@@ -383,9 +440,59 @@ class AccountStore:
 
     async def delete_login(self, token: str) -> None:
         async with self._engine.begin() as conn:
-            await conn.execute(delete(auth_sessions).where(auth_sessions.c.id == token_hash(token)))
+            await conn.execute(delete(auth_sessions).where(auth_sessions.c.token_hash == token_hash(token)))
 
     async def delete_expired_logins(self) -> int:
         async with self._engine.begin() as conn:
             result = await conn.execute(delete(auth_sessions).where(auth_sessions.c.expires_at <= func.now()))
         return result.rowcount
+
+
+class EncounterStore:
+    """DMs' saved encounters: the monsters on a board (what each is, where it stands and its max
+    HP), kept in the DM's account to load onto any session later. Names are unique per account:
+    saving under a name you've used replaces that encounter."""
+
+    def __init__(self, engine: AsyncEngine):
+        self._engine = engine
+
+    _summary = (encounters.c.id, encounters.c.name, encounters.c.updated_at,
+                func.jsonb_array_length(encounters.c.monsters).label("monster_count"))
+
+    @staticmethod
+    def _summary_from(row) -> dict:
+        return {"id": row.id, "name": row.name, "monster_count": row.monster_count,
+                "updated_at": row.updated_at.isoformat()}
+
+    async def save(self, user_id: str, name: str, monsters: list[dict]) -> tuple[dict, bool]:
+        """Returns the encounter's summary, and whether it replaced one with the same name."""
+        encounter_id = new_id()
+        async with self._engine.begin() as conn:
+            row = (await conn.execute(
+                pg_insert(encounters).values(id=encounter_id, user_id=user_id, name=name, monsters=monsters)
+                .on_conflict_do_update(constraint="uq_encounters_user_id_name",
+                                       set_={"monsters": monsters, "updated_at": func.now()})
+                .returning(*self._summary))).first()
+        return self._summary_from(row), row.id != encounter_id
+
+    async def list_for(self, user_id: str) -> list[dict]:
+        """This account's encounters, most recently saved first: {id, name, monster_count, updated_at}."""
+        async with self._engine.connect() as conn:
+            rows = (await conn.execute(
+                select(*self._summary).where(encounters.c.user_id == user_id)
+                .order_by(encounters.c.updated_at.desc(), encounters.c.name))).all()
+        return [self._summary_from(row) for row in rows]
+
+    async def get(self, user_id: str, encounter_id: str) -> dict | None:
+        """One of this account's encounters with its monsters, or None (not theirs, or gone)."""
+        async with self._engine.connect() as conn:
+            row = (await conn.execute(
+                select(encounters.c.id, encounters.c.name, encounters.c.monsters)
+                .where(encounters.c.id == encounter_id, encounters.c.user_id == user_id))).first()
+        return {"id": row.id, "name": row.name, "monsters": row.monsters} if row else None
+
+    async def delete(self, user_id: str, encounter_id: str) -> bool:
+        async with self._engine.begin() as conn:
+            result = await conn.execute(
+                delete(encounters).where(encounters.c.id == encounter_id, encounters.c.user_id == user_id))
+        return result.rowcount > 0

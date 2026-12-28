@@ -22,11 +22,28 @@ GOBLIN = {"index": "goblin", "name": "Goblin", "image": "/api/images/monsters/go
 PLAYER_HP = {"max_hp": 20, "current_hp": 20}
 
 
-async def make_idle(engine, session_id: str, seconds: int) -> None:
+# Every row's id is a UUID (see db.py), sent to clients as a lowercase string.
+UUID_PATTERN = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+# An id that no row has.
+MISSING_ID = "00000000-0000-0000-0000-000000000000"
+
+
+async def session_id_for(store, code: str) -> str:
+    """The id of the session players join with `code` (the tests' players know only codes)."""
+    return (await store.find_session(code))["id"]
+
+
+async def make_idle(engine, code: str, seconds: int) -> None:
     """Pretend nothing has happened in the session for `seconds` (for expiry tests)."""
     async with engine.begin() as conn:
-        await conn.execute(text("UPDATE sessions SET updated_at = now() - make_interval(secs => :s) WHERE id = :id"),
-                           {"s": seconds, "id": session_id})
+        await conn.execute(text("UPDATE sessions SET updated_at = now() - make_interval(secs => :s) WHERE code = :code"),
+                           {"s": seconds, "code": code})
+
+
+async def make_ownerless(engine, code: str) -> None:
+    """Make a session like one from before accounts: no owner, so it can expire."""
+    async with engine.begin() as conn:
+        await conn.execute(text("UPDATE sessions SET owner_user_id = NULL WHERE code = :code"), {"code": code})
 
 
 def error(code: str) -> dict:
@@ -95,19 +112,20 @@ class Player:
         return self.received(event)[count - 1]
 
     async def create(self, title: str = "Goblin ambush") -> str:
+        """Create a session; returns its code (what players join with)."""
         ack = await self.call("create_session", {"title": title})
         assert ack["ok"], ack
-        return ack["session"]["id"]
+        return ack["session"]["code"]
 
     async def create_as_dm(self, title: str = "Goblin ambush") -> str:
         """Create a session and take its DM role, which placing monsters needs."""
-        session_id = await self.create(title)
+        code = await self.create(title)
         ack = await self.call("choose_role", {"role": "dm"})
         assert ack["ok"], ack
-        return session_id
+        return code
 
-    async def join(self, session_id: str) -> dict:
-        ack = await self.call("join_session", {"session_id": session_id})
+    async def join(self, code: str) -> dict:
+        ack = await self.call("join_session", {"code": code})
         assert ack["ok"], ack
         return ack
 

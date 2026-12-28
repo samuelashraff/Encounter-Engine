@@ -9,9 +9,9 @@ OFF_BOARD = error("off_board")
 TAKEN = error("space_taken")
 
 
-async def join_as(new_player, session_id: str, role: str, name: str | None = None):
+async def join_as(new_player, code: str, role: str, name: str | None = None):
     someone = await new_player(account=role == "dm")  # being the DM needs an account
-    await someone.join(session_id)
+    await someone.join(code)
     payload = {"role": role} if name is None else {"role": role, "name": name, **PLAYER_HP}
     ack = await someone.call("choose_role", payload)
     assert ack["ok"], ack
@@ -25,12 +25,12 @@ def player_tokens(state_or_tokens) -> list[dict]:
 
 async def test_players_get_a_token_in_the_starting_area_and_the_dm_does_not(new_player):
     creator = await new_player(account=True)
-    session_id = await creator.create()
-    dm, _ = await join_as(new_player, session_id, "dm")
-    thorin, thorin_member = await join_as(new_player, session_id, "player", "Thorin")
-    _, elara_member = await join_as(new_player, session_id, "player", "Elara")
+    code = await creator.create()
+    dm, _ = await join_as(new_player, code, "dm")
+    thorin, thorin_member = await join_as(new_player, code, "player", "Thorin")
+    _, elara_member = await join_as(new_player, code, "player", "Elara")
 
-    tokens = player_tokens(await dm.join(session_id))
+    tokens = player_tokens(await dm.join(code))
     assert [(t["name"], t["owner"], t["zone"], t["x"], t["y"]) for t in tokens] == [
         ("Thorin", thorin_member["id"], "bench", 0.5, 0.5),
         ("Elara", elara_member["id"], "bench", 1.5, 0.5),
@@ -43,29 +43,29 @@ async def test_players_get_a_token_in_the_starting_area_and_the_dm_does_not(new_
 
 async def test_coming_back_reuses_your_token_and_replaces_a_removed_one(new_player):
     creator = await new_player(account=True)
-    session_id = await creator.create_as_dm()
-    thorin, _ = await join_as(new_player, session_id, "player", "Thorin")
-    token = player_tokens(await thorin.join(session_id))[0]
+    code = await creator.create_as_dm()
+    thorin, _ = await join_as(new_player, code, "player", "Thorin")
+    token = player_tokens(await thorin.join(code))[0]
 
     # Reloading the page (a new socket, same browser) doesn't make a second token.
     tab = await new_player(thorin.player_id)
-    assert player_tokens(await tab.join(session_id)) == [token]
+    assert player_tokens(await tab.join(code)) == [token]
 
     # If the token is removed, the player gets a new one the next time they join.
     assert (await creator.call("remove_token", {"token_id": token["id"]}))["ok"]
     again = await new_player(thorin.player_id)
-    replacement = player_tokens(await again.join(session_id))
+    replacement = player_tokens(await again.join(code))
     assert len(replacement) == 1 and replacement[0]["id"] != token["id"]
     assert replacement[0]["zone"] == "bench"
 
 
 async def test_a_full_starting_area_sends_new_players_to_the_board_edge(new_player):
     creator = await new_player(account=True)
-    session_id = await creator.create()
+    code = await creator.create()
     for i in range(BENCH_SLOTS + 1):
-        await join_as(new_player, session_id, "player", f"Hero {i}")
+        await join_as(new_player, code, "player", f"Hero {i}")
 
-    tokens = player_tokens(await creator.join(session_id))
+    tokens = player_tokens(await creator.join(code))
     assert [t["zone"] for t in tokens].count("bench") == BENCH_SLOTS
     eighth = next(t for t in tokens if t["zone"] == "board")
     assert (eighth["x"], eighth["y"]) == (0.5, 0.5)
@@ -73,10 +73,10 @@ async def test_a_full_starting_area_sends_new_players_to_the_board_edge(new_play
 
 async def test_moving_player_tokens_between_the_starting_area_and_the_board(new_player):
     creator = await new_player(account=True)
-    session_id = await creator.create_as_dm()
-    await join_as(new_player, session_id, "player", "Thorin")
-    await join_as(new_player, session_id, "player", "Elara")
-    thorin, elara = player_tokens(await creator.join(session_id))
+    code = await creator.create_as_dm()
+    await join_as(new_player, code, "player", "Thorin")
+    await join_as(new_player, code, "player", "Elara")
+    thorin, elara = player_tokens(await creator.join(code))
 
     async def move(token, x, y, zone):
         return await creator.call("move_token", {"token_id": token["id"], "x": x, "y": y, "zone": zone})
@@ -99,8 +99,8 @@ async def test_monsters_cannot_go_in_the_starting_area(new_player):
 
 async def test_the_board_and_the_starting_area_have_separate_squares(new_player):
     creator = await new_player(account=True)
-    session_id = await creator.create_as_dm()
-    await join_as(new_player, session_id, "player", "Thorin")  # bench slot at (0.5, 0.5)
+    code = await creator.create_as_dm()
+    await join_as(new_player, code, "player", "Thorin")  # bench slot at (0.5, 0.5)
     # The same coordinates on the board are a different square, so a goblin fits there.
     await creator.add_goblin(0.5, 0.5)
 
