@@ -12,6 +12,8 @@ interface TokenPopupProps {
     /** Where to show it, in window coordinates (beside the token). */
     anchor: { top: number; left: number };
     you: Member | null;
+    /** The name to show, e.g. "Goblin 2" (defaults to the monster's or character's name). */
+    displayName?: string;
     /** Each rejects with the server's error, shown in the popup. */
     onChangeHp: (delta: number) => Promise<void>;
     onSetHp: (current: number, max: number) => Promise<void>;
@@ -30,12 +32,12 @@ function describe(token: Token, you: Member | null): string {
  * What you see when you click a token: who or what it is and how it's doing. The DM can change
  * anyone's HP here, a player only their own. Players only learn whether a monster is down.
  */
-export default function TokenPopup({ token, anchor, you, onChangeHp, onSetHp, onClose }: TokenPopupProps) {
+export default function TokenPopup({ token, anchor, you, displayName, onChangeHp, onSetHp, onClose }: TokenPopupProps) {
     const hp = token.hp;
     const known = isKnownHp(hp) ? hp : null;
     const health = healthOf(hp);
     const editable = canEditHp(you, token);
-    const name = token.kind === 'monster' ? token.monster.name : token.name;
+    const name = displayName ?? (token.kind === 'monster' ? token.monster.name : token.name);
 
     // Damage or heal: picking one reveals a slider (red or green) for the amount, from 1 to
     // the token's max HP, and a button to apply it.

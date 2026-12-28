@@ -1,0 +1,65 @@
+/* Over everything (dialogs included), dimming the page; a click anywhere closes it. */
+.turn-announcement {
+  position: fixed;
+  inset: 0;
+  z-index: 1350;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.55);
+  cursor: pointer;
+  outline: none;
+  animation: turn-announcement-fade 160ms ease-out;
+}
+
+.turn-announcement-card {
+  width: 100%;
+  max-width: 360px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 32px 24px 24px;
+  text-align: center;
+  background: var(--mui-palette-background-paper);
+  border: 1px solid var(--mui-palette-divider);
+  border-top: 3px solid var(--mui-palette-error-light);
+  border-radius: 16px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+  animation: turn-announcement-pop 220ms ease-out;
+}
+/* Your own turn: gold, like the border on your token. */
+.turn-announcement-card.is-yours {
+  border-top-color: var(--mui-palette-primary-main);
+}
+
+.turn-announcement-title {
+  margin: 8px 0 0;
+  font: var(--mui-font-h4);
+  line-height: 1.15;
+}
+.turn-announcement-details {
+  margin: 0;
+  color: var(--mui-palette-primary-main);
+  font-weight: 600;
+}
+.turn-announcement-hint {
+  margin: 8px 0 0;
+  font-size: 0.8125rem;
+  color: var(--mui-palette-text-secondary);
+}
+
+@keyframes turn-announcement-fade {
+  from { opacity: 0; }
+}
+@keyframes turn-announcement-pop {
+  from { opacity: 0; transform: scale(0.92); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .turn-announcement,
+  .turn-announcement-card {
+    animation: none;
+  }
+}

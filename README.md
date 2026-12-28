@@ -47,7 +47,12 @@ Defaults work out of the box for `localhost`. To change them, copy `.env.example
 Only the DM needs an account (to create sessions and run them); players join with the session code
 as guests. A DM's sessions are kept until they delete them, and listed under *My sessions* on the home
 page. The DM can save the monsters on a board as an encounter in their account (*Save encounter* in the
-session menu) and load it onto any of their sessions later (*Load encounter*). Players are identified per browser (an id kept in localStorage), so reloading the page
+session menu) and load it onto any of their sessions later (*Load encounter*).
+
+For a fight, the DM clicks *Start combat*: everyone fills in their initiative (the final total;
+the app adds no modifiers), and the *Turn order* panel shows the order, the round and whose turn
+it is. The DM moves turns on, and players end their own; each player gets a popup when their
+turn starts, and the DM when a monster's does. Players are identified per browser (an id kept in localStorage), so reloading the page
 keeps you in your session, and two tabs in the same browser count as one player. To try the app as two
 different players on one machine, use a private window or a second browser.
 

@@ -42,6 +42,28 @@ function BloodiedBadge({ size }: { size: number }) {
     );
 }
 
+/** At the top-left of a monster with others of its kind: its number ("Goblin 2"). */
+function NumberBadge({ number }: { number: number }) {
+    return (
+        <Group x={6} y={6} listening={false}>
+            <Circle radius={10} fill={theme.palette.background.default} stroke={theme.palette.text.secondary} strokeWidth={2} />
+            <Text
+                text={String(number)}
+                width={20}
+                height={20}
+                offsetX={10}
+                offsetY={10}
+                align="center"
+                verticalAlign="middle"
+                fontSize={11}
+                fontStyle="bold"
+                fontFamily={FONT_FAMILY}
+                fill={theme.palette.text.primary}
+            />
+        </Group>
+    );
+}
+
 /** A disc with initials: player tokens, and monsters without a usable image. */
 function InitialsDisc({ text, size, ring, down }: { text: string; size: number; ring: string; down: boolean }) {
     return (
@@ -127,6 +149,8 @@ interface BoardTokenProps {
     board: BoardSize;
     /** Drawn faded, e.g. because its player isn't connected right now. */
     dimmed?: boolean;
+    /** A monster's number, when there are others of its kind (see utils/combat.shownNumber). */
+    badge?: number | null;
     /** Whether you may move it; if not, dragging it pans the board instead. */
     draggable?: boolean;
     /** Clicked (not dragged): open its popup. */
@@ -139,7 +163,9 @@ interface BoardTokenProps {
 }
 
 /** A token on the board or in the starting area. Drag it to move it; it snaps when dropped. */
-export default function BoardToken({ token, board, dimmed = false, draggable = true, onSelect, onDragStart, onDragMove, onDragEnd }: BoardTokenProps) {
+export default function BoardToken({
+    token, board, dimmed = false, badge = null, draggable = true, onSelect, onDragStart, onDragMove, onDragEnd,
+}: BoardTokenProps) {
     const squares = tokenSquares(token);
     const size = tokenPixels(token);
     // Markers use what this viewer knows: players never see a monster as bloodied (see utils/hp).
@@ -185,6 +211,7 @@ export default function BoardToken({ token, board, dimmed = false, draggable = t
                 ? <MonsterFace monster={token.monster} size={size} down={down} />
                 : <PlayerFace name={token.name} size={size} down={down} />}
             {health === 'bloodied' && <BloodiedBadge size={size} />}
+            {badge !== null && <NumberBadge number={badge} />}
         </Group>
     );
 }
