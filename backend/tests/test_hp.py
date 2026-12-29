@@ -140,7 +140,7 @@ async def test_a_replaced_player_token_starts_with_the_hp_they_joined_with(new_p
     await thorin.call("change_hp", change(thorins, -14))
 
     assert (await dm.call("remove_token", {"token_id": thorins["id"]}))["ok"]
-    assert all(t["id"] != thorins["id"] for t in await store.list_tokens(await session_id_for(store, code)))  # HP and all
+    assert all(t.id != thorins["id"] for t in await store.list_tokens(await session_id_for(store, code)))  # HP and all
 
     back = await new_player(thorin.player_id)
     state = await back.join(code)

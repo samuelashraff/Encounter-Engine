@@ -1,0 +1,19 @@
+.initiative-prompt-text {
+  margin: 0;
+  line-height: 1.5;
+  color: var(--mui-palette-text-secondary);
+}
+
+/* The Roll d20 button, and what it rolled beside it. */
+.initiative-prompt-roll {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.initiative-prompt-rolled {
+  color: var(--mui-palette-text-secondary);
+}
+.initiative-prompt-rolled strong {
+  font-size: 1.25rem;
+  color: var(--mui-palette-text-primary);
+}

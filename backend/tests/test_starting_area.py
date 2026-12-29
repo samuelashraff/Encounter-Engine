@@ -3,6 +3,8 @@ board until they're moved onto it. The DM gets none; monsters can't go in the st
 import json
 
 from board import BENCH_SLOTS, spot_for_new_player
+from models.sessions import Session
+from models.tokens import PlayerToken
 from tests.helpers import PLAYER_HP, error
 
 OFF_BOARD = error("off_board")
@@ -105,15 +107,17 @@ async def test_the_board_and_the_starting_area_have_separate_squares(new_player)
     await creator.add_goblin(0.5, 0.5)
 
 
+def player_at(token_id: str, zone: str, x: float, y: float) -> PlayerToken:
+    return PlayerToken(id=token_id, owner="m-" + token_id, name=token_id, zone=zone, x=x, y=y)
+
+
 def test_spot_for_new_player_prefers_the_starting_area():
-    session = {"cols": 3, "rows": 2}
-    bench = [{"id": str(i), "kind": "player", "zone": "bench", "x": i + 0.5, "y": 0.5}
-             for i in range(BENCH_SLOTS)]
+    session = Session(id="s", code="abcd1234", title="Ambush", cols=3, rows=2)
+    bench = [player_at(str(i), "bench", i + 0.5, 0.5) for i in range(BENCH_SLOTS)]
     assert spot_for_new_player([], session) == ("bench", 0.5, 0.5)
     assert spot_for_new_player(bench[:2], session) == ("bench", 2.5, 0.5)
     # Full: down the board's first column, then the next.
-    corner = {"id": "x", "kind": "player", "zone": "board", "x": 0.5, "y": 0.5}
+    corner = player_at("x", "board", 0.5, 0.5)
     assert spot_for_new_player(bench + [corner], session) == ("board", 0.5, 1.5)
-    everywhere = bench + [{"id": f"b{c}{r}", "kind": "player", "zone": "board", "x": c + 0.5, "y": r + 0.5}
-                          for c in range(3) for r in range(2)]
+    everywhere = bench + [player_at(f"b{c}{r}", "board", c + 0.5, r + 0.5) for c in range(3) for r in range(2)]
     assert spot_for_new_player(everywhere, session) is None

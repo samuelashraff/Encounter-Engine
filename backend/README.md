@@ -93,6 +93,26 @@ it. `load_encounter` replaces a session's monsters with a saved encounter's, at 
 players' tokens stay put, and a monster whose space a player's token holds is skipped (the reply
 says how many). `list_encounters` and `delete_encounter` manage them.
 
+## Combat
+
+`combat.py` has the turn rules as plain functions: the order (highest initiative first, the DM's
+tie-break, then placement order), who can act (anyone but a monster that's down), and the next
+or previous turn (rounds count up past the last entry). A session has at most one combat
+(`combats` table), first `rolling` (everyone fills in their initiative: the DM anyone's, a
+player their own) and then `running`. `next_turn` and `previous_turn` name the turn they move
+on from, so two clicks at once only move it once (`turn_changed`). Every change is broadcast as
+`combat_changed`; players don't get monsters' initiative numbers. Monsters are numbered per kind
+(`tokens.number`) so the order can tell them apart.
+
+## Models
+
+Structured data is passed around as pydantic models, not dicts, grouped by subject in the
+`models/` package (`tokens.py`, `sessions.py`, `combat.py`, ...; see `models/__init__.py`). Each
+file has what the server keeps, what clients send (validated before anything reaches the
+database) and what clients are sent. Models become JSON only when they're sent: `handlers.as_json`
+for socket messages, and FastAPI for HTTP responses. Dicts remain only as lookup tables (such as
+token id to initiative) and for raw JSON from outside (the D&D API).
+
 ## Socket events
 
 Every client → server event is answered through a Socket.IO acknowledgement,

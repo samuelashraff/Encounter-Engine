@@ -1,7 +1,7 @@
 import type { Socket } from 'socket.io-client';
 import type { Monster } from './monster';
 
-// The client/server contract. Must match backend/handlers.py and backend/models.py.
+// The client/server contract. Must match backend/handlers.py and the backend's models/ package.
 
 /** Board size in grid squares. */
 export interface BoardSize {
@@ -46,6 +46,8 @@ interface TokenBase {
 export interface MonsterToken extends TokenBase {
     kind: 'monster';
     monster: Monster;
+    /** Numbered per kind ("Goblin 2"); null for monsters placed before numbers existed. */
+    number: number | null;
 }
 
 /** A player's character. Created automatically when they join; `owner` is their member id. */
@@ -79,6 +81,24 @@ export interface PlayersState {
     players: CastMember[];
 }
 
+/**
+ * A combat (see backend/combat.py). While "rolling", everyone fills in their initiative; once
+ * the DM begins it, it's "running": turns go round in `order`, and `round` counts up.
+ */
+export interface Combat {
+    phase: 'rolling' | 'running';
+    /** 0 while rolling, then 1, 2, ... */
+    round: number;
+    /** Whose turn it is: a token id (null while rolling, or if nobody can act). */
+    turn: string | null;
+    /** The ids of the tokens that have an initiative, in turn order. */
+    order: string[];
+    /** The ids of the tokens that don't have one yet. */
+    unrolled: string[];
+    /** Token id -> initiative. Players get only players' numbers, not monsters'. */
+    initiative: Record<string, number>;
+}
+
 /** Every request is answered with an acknowledgement in this shape. */
 /**
  * Why the server refused a request. Must match the codes in backend/exceptions.py; the wording for
@@ -95,6 +115,8 @@ export type ErrorCode =
     | 'unknown_monster' | 'catalog_loading'
     | 'login_required' | 'email_taken' | 'invalid_credentials' | 'weak_password' | 'too_many_attempts'
     | 'not_session_owner' | 'only_dm_encounters' | 'encounter_not_found' | 'nothing_to_save'
+    | 'only_dm_runs_combat' | 'own_initiative_only' | 'not_your_turn' | 'no_combat' | 'combat_in_progress'
+    | 'turns_not_started' | 'turn_changed' | 'no_one_can_act' | 'not_tied'
     | 'internal_error';
 
 /** `detail` is extra information for developers (e.g. which field was invalid), not for users. */
@@ -128,6 +150,8 @@ export type Ack<T = object> = ({ ok: true } & T) | { ok: false; error: ErrorPayl
 export interface SessionState extends PlayersState {
     session: SessionInfo;
     tokens: Token[];
+    /** The combat, or null if there's none. */
+    combat: Combat | null;
     /** This browser's role, or null until it chooses one. */
     you: Member | null;
 }
@@ -157,6 +181,21 @@ export interface ClientToServerEvents {
     /** Replaces the monsters on the board. `skipped`: monsters whose space a player's token holds. */
     load_encounter: (payload: { encounter_id: string }, ack: (res: Ack<{ placed: number; skipped: number }>) => void) => void;
     delete_encounter: (payload: { encounter_id: string }, ack: (res: Ack) => void) => void;
+    /** The DM starts combat: everyone joins it without an initiative. */
+    start_combat: (payload: Record<string, never>, ack: (res: Ack) => void) => void;
+    /** The final number, typed by hand (no modifiers added); null clears it. DM: anyone's; player: own. */
+    set_initiative: (payload: { token_id: string; initiative: number | null }, ack: (res: Ack) => void) => void;
+    /** The DM swaps a token with a neighbour that has the same initiative. */
+    move_in_order: (payload: { token_id: string; direction: 'up' | 'down' }, ack: (res: Ack) => void) => void;
+    begin_combat: (payload: Record<string, never>, ack: (res: Ack) => void) => void;
+    /**
+     * The DM moves to the next turn, or the player whose turn it is ends it. `from_token_id` is
+     * whose turn you think it is, so two clicks at once only move it once (turn_changed).
+     */
+    next_turn: (payload: { from_token_id: string | null }, ack: (res: Ack) => void) => void;
+    /** The DM goes back a turn. */
+    previous_turn: (payload: { from_token_id: string | null }, ack: (res: Ack) => void) => void;
+    end_combat: (payload: Record<string, never>, ack: (res: Ack) => void) => void;
 }
 
 export interface ServerToClientEvents {
@@ -167,6 +206,8 @@ export interface ServerToClientEvents {
     players_changed: (payload: PlayersState) => void;
     /** Its owner deleted the session you're in. */
     session_deleted: (payload: { code: string }) => void;
+    /** The combat after any change, or null once it has ended. */
+    combat_changed: (payload: { combat: Combat | null }) => void;
 }
 
 export type AppSocket = Socket<ServerToClientEvents, ClientToServerEvents>;

@@ -30,7 +30,7 @@ MISSING_ID = "00000000-0000-0000-0000-000000000000"
 
 async def session_id_for(store, code: str) -> str:
     """The id of the session players join with `code` (the tests' players know only codes)."""
-    return (await store.find_session(code))["id"]
+    return (await store.find_session(code)).id
 
 
 async def make_idle(engine, code: str, seconds: int) -> None:

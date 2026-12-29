@@ -1,0 +1,22 @@
+.token-avatar {
+  flex: none;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--mui-palette-divider);
+  background: var(--mui-palette-background-raised);
+}
+.token-avatar-initials {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border-width: 2px;
+  font-weight: 700;
+  color: var(--mui-palette-text-primary);
+}
+.token-avatar-initials.is-monster {
+  border-color: var(--mui-palette-error-light);
+}
+.token-avatar-initials.is-player {
+  border-color: var(--mui-palette-board-player);
+}

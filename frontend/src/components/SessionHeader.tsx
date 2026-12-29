@@ -10,6 +10,7 @@ import PersonOutlineRounded from '@mui/icons-material/PersonOutlineRounded';
 import SaveOutlined from '@mui/icons-material/SaveOutlined';
 import TopBar from './TopBar';
 import CastButton from './CastButton';
+import CrossedSwordsIcon from './CrossedSwordsIcon';
 import type { CastMember, Member } from '../types/events';
 import { useSocket } from '../context/useSocket';
 import { useCopyToClipboard } from '../hooks/useCopyToClipboard';
@@ -31,6 +32,8 @@ interface SessionHeaderProps {
     /** The DM's: save the board's monsters as an encounter, or load a saved one. */
     onSaveEncounter?: () => void;
     onLoadEncounter?: () => void;
+    /** The DM's, while there's no combat. */
+    onStartCombat?: () => void;
 }
 
 /**
@@ -39,6 +42,7 @@ interface SessionHeaderProps {
  */
 export default function SessionHeader({
     sessionCode, title, numPlayers, you, players, canFind, onFind, onLeave, onSaveEncounter, onLoadEncounter,
+    onStartCombat,
 }: SessionHeaderProps) {
     const { connected } = useSocket();
     const copy = useCopyToClipboard();
@@ -73,6 +77,19 @@ export default function SessionHeader({
             {numPlayers !== undefined && (
                 <CastButton numPlayers={numPlayers} players={players} you={you} canFind={canFind} onFind={onFind} />
             )}
+            {onStartCombat && (compact ? (
+                <Tooltip title="Start combat">
+                    <IconButton aria-label="Start combat" onClick={onStartCombat}
+                        sx={{ border: 1, borderColor: 'divider', borderRadius: 1 }}>
+                        <CrossedSwordsIcon />
+                    </IconButton>
+                </Tooltip>
+            ) : (
+                <Button variant="outlined" color="inherit" startIcon={<CrossedSwordsIcon />} onClick={onStartCombat}
+                    sx={{ borderColor: 'divider' }}>
+                    Start combat
+                </Button>
+            ))}
             {compact ? (
                 <Tooltip title="Copy session code">
                     <IconButton

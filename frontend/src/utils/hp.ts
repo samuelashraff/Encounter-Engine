@@ -1,6 +1,6 @@
 import type { HitPoints, Token } from '../types/events';
 
-/** The server's upper limit for HP (backend/models.py), only a sanity check. */
+/** The server's upper limit for HP (backend/models/hit_points.py), only a sanity check. */
 export const MAX_HP = 9999;
 
 /** A whole number typed into an HP field, if it's between `min` and `max`; otherwise null. */

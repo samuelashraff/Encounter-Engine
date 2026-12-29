@@ -112,6 +112,12 @@ tokens = Table(
     Column("zone", String(5), nullable=False, server_default="board"),
     Column("hp_current", Integer),
     Column("hp_max", Integer),
+    # Monsters: numbered per kind ("Goblin 2"), so the turn order and the board tell them apart.
+    Column("number", Integer),
+    # During combat (see combat.py): the final initiative, and the DM's order among ties
+    # (higher goes first). Cleared when combat ends.
+    Column("initiative", Integer),
+    Column("initiative_tiebreak", Integer, nullable=False, server_default="0"),
     CheckConstraint("kind IN ('monster', 'player')", name="kind"),
     CheckConstraint("zone IN ('board', 'bench')", name="zone"),
     CheckConstraint("(hp_current IS NULL) = (hp_max IS NULL)", name="hp_both_or_neither"),
@@ -139,4 +145,19 @@ encounters = Table(
     _timestamp("updated_at"),
     # Saving under a name you've used replaces that encounter. (Also indexes user_id.)
     UniqueConstraint("user_id", "name", name="uq_encounters_user_id_name"),
+)
+
+# A session's combat, while there is one (see combat.py): at most one per session.
+combats = Table(
+    "combats", metadata,
+    Column("id", UUID, primary_key=True),
+    Column("session_id", UUID, ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False),
+    Column("phase", String(10), nullable=False),  # rolling, then running
+    Column("round", Integer, nullable=False, server_default="0"),  # 0 until it begins
+    # Whose turn it is (none while rolling).
+    Column("turn_token_id", UUID, ForeignKey("tokens.id", ondelete="SET NULL")),
+    _timestamp("created_at"),
+    UniqueConstraint("session_id", name="uq_combats_session_id"),
+    CheckConstraint("phase IN ('rolling', 'running')", name="phase"),
+    CheckConstraint("round >= 0", name="round_not_negative"),
 )
